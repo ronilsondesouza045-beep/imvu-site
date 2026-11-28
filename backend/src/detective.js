@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { safeNick } from "./imvu.js";
+import { classifyRoomType, ROOM_TYPE_LABEL } from "./tracker.js";
 import { gerarFofoca as gerarFofocaPadrao } from "./aiEngine.js";
 
 /**
@@ -174,6 +175,111 @@ export function initDetective({
     }
   }
 
+  function nomePessoa(person) {
+    return String(
+      person?.displayName || person?.username || person?.cid || ""
+    ).trim();
+  }
+
+  function montarRelato({ alvo, room, occupants, targetCid }) {
+    const nome = String(alvo || "O alvo").trim() || "O alvo";
+    if (!room?.roomId) {
+      return `🕵️ ${nome} não está em nenhuma sala agora (ou a localização está oculta).`;
+    }
+
+    const tipoKey = classifyRoomType(
+      targetCid,
+      room.roomId,
+      room.privacy,
+      room
+    );
+    const tipo = ROOM_TYPE_LABEL[tipoKey] || "Sala";
+    const botCid = String(guardianBot.botCid?.() || "");
+    const people = Array.isArray(occupants) ? occupants : [];
+    const botInside = people.some((person) => String(person?.cid || "") === botCid);
+    const others = people.filter((person) => {
+      const cid = String(person?.cid || "");
+      return cid && cid !== String(targetCid) && cid !== botCid;
+    });
+    const names = [...new Set(others.map(nomePessoa).filter(Boolean))];
+    const visiblePeople = people.filter(
+      (person) => String(person?.cid || "") !== botCid
+    );
+    const occupancy = Math.max(
+      0,
+      (Number(room.occupancy) || 0) - (botInside ? 1 : 0)
+    );
+    const total = Math.max(visiblePeople.length, occupancy, 1);
+    const situacao = names.length
+      ? `com ${names.slice(0, 8).join(", ")}${
+          names.length > 8 ? ` e mais ${names.length - 8}` : ""
+        }`
+      : total > 1
+        ? "com outras pessoas (ocupantes não visíveis)"
+        : "sozinho(a)";
+
+    const linhas = [
+      `🕵️ ${nome} está na sala ${room.name || room.roomId} (${tipo}).`,
+      `👥 ${situacao} · total ${total} pessoa${total === 1 ? "" : "s"}.`,
+    ];
+    const link = room.webLink || room.directLink || "";
+    if (link) linhas.push(`🔗 ${link}`);
+    return linhas.join("\n");
+  }
+
+  async function localizarAlvo(profile) {
+    const cid = String(profile?.cid || "");
+    if (!/^\d+$/.test(cid)) return { room: null, occupants: [] };
+
+    const track = tracker.tracks?.get?.(cid);
+    let room = track?.room || null;
+    let occupants =
+      track && typeof tracker.occupantList === "function"
+        ? tracker.occupantList(track) || []
+        : [];
+
+    if (!room) {
+      const rid = await tracker.api?.currentRoom?.(cid, 0).catch(() => "");
+      if (rid) {
+        const hint = { name: String(rid) === `${cid}-1` ? "My Room" : "" };
+        room =
+          (await tracker.api?.roomInfo?.(rid, hint).catch(() => null)) || {
+            roomId: String(rid),
+            name: hint.name || String(rid),
+            privacy:
+              String(rid) === `${cid}-1` ? "private" : "public",
+          };
+        occupants =
+          (await tracker.api?.roster?.(room.roomId, 0).catch(() => [])) || [];
+      }
+    }
+
+    if (room && !occupants.some((person) => String(person?.cid) === cid)) {
+      occupants = [
+        {
+          cid,
+          username: profile.username,
+          displayName: profile.displayName,
+        },
+        ...occupants,
+      ];
+    }
+
+    return { room, occupants };
+  }
+
+  async function relatarAlvo(profile) {
+    const { room, occupants } = await localizarAlvo(profile);
+    const alvo =
+      profile?.displayName || profile?.username || profile?.cid || "O alvo";
+    return montarRelato({
+      alvo,
+      room,
+      occupants,
+      targetCid: String(profile?.cid || ""),
+    });
+  }
+
   async function ativar({ donoId, salaDoDono, nickAlvo, cidAlvo } = {}) {
     const id = String(donoId || "").trim();
     const sala = String(salaDoDono || "").trim();
@@ -256,8 +362,9 @@ export function initDetective({
         if (oldest) lastAlertAt.delete(oldest);
       }
 
-      const roomId = String(track.room.roomId);
-      const roomName = String(track.room.name || roomId);
+      const targetRoom = track.room;
+      const roomId = String(targetRoom.roomId);
+      const roomName = String(targetRoom.name || roomId);
       const targetName =
         track.profile?.displayName || track.profile?.username || track.nick || `cid ${targetCid}`;
 
@@ -283,20 +390,36 @@ export function initDetective({
             String(person?.cid || "") !== targetCid &&
             String(person?.cid || "") !== botCid
         )
-        .map((person) => person?.displayName || person?.username || String(person?.cid || ""))
+        .map(nomePessoa)
         .filter(Boolean)
         .slice(0, 5);
 
-      const mensagem = await gerarFofoca({
+      const tipoKey = classifyRoomType(
+        targetCid,
+        targetRoom.roomId,
+        targetRoom.privacy,
+        targetRoom
+      );
+      const tipo = ROOM_TYPE_LABEL[tipoKey] || "Sala";
+      const relato = montarRelato({
+        alvo: targetName,
+        room: targetRoom,
+        occupants,
+        targetCid,
+      });
+
+      const fofoca = await gerarFofoca({
         alvo: targetName,
         sala: roomName,
-        privada: track.room.privacy === "private",
+        privada: targetRoom.privacy === "private",
         ocupantes: others,
+        tipo,
       });
 
       const rooms = [...new Set(eligible.map((row) => String(row.sala_do_dono)))];
-      for (const room of rooms) {
-        await guardianBot.sendToRoom(room, mensagem);
+      for (const ownerRoom of rooms) {
+        await guardianBot.sendToRoom(ownerRoom, relato);
+        if (fofoca) await guardianBot.sendToRoom(ownerRoom, fofoca);
       }
     } catch (error) {
       log.warn(`[detective] notify falhou: ${error?.message || error}`);
@@ -348,5 +471,5 @@ export function initDetective({
   }, 6_000);
   restoreTimer.unref?.();
 
-  return { ativar, listar, desativar, notifyRoomChange, restore, stop, stats };
+  return { ativar, listar, desativar, relatarAlvo, notifyRoomChange, restore, stop, stats };
 }

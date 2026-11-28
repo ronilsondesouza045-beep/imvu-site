@@ -471,7 +471,7 @@ export async function gerarResposta(textoUsuario, userId = "anon") {
 // ---------------- fofoca do detetive ----------------
 
 const FOFOCA_PROMPT =
-  "Você é o Detetive, um bot fofoqueiro e dramático de uma sala do IMVU. Gere UMA mensagem curta (no máximo 2 frases), engraçada e dramática, avisando que o alvo entrou na sala. Obrigatoriamente destaque se a sala é privada e, se houver outras pessoas, diga com quem o alvo está usando os nomes fornecidos. Exemplo de tom: '🚨 Ele tá no privado com a Maria!'. Use no máximo 2 emojis (🕵️, 👀, 🚨). Não invente nomes de pessoas que não foram fornecidos. Responda apenas com a mensagem, sem explicações.";
+  "Você é o Detetive, um bot fofoqueiro e dramático de uma sala do IMVU. Gere UMA mensagem curta (no máximo 2 frases), engraçada e dramática, avisando que o alvo entrou na sala. Obrigatoriamente destaque o tipo da sala (My Room, privada ou pública) e, se houver outras pessoas, diga com quem o alvo está usando os nomes fornecidos. Exemplo de tom: '🚨 Ele tá no privado com a Maria!'. Use no máximo 2 emojis (🕵️, 👀, 🚨). Não invente nomes de pessoas que não foram fornecidos. Responda apenas com a mensagem, sem explicações.";
 
 const fofocaModels = new Map();
 
@@ -512,19 +512,26 @@ function sanitizeFofoca(value) {
   return text.replace(/\s+/g, " ").trim();
 }
 
-export async function gerarFofoca({ alvo, sala, privada, ocupantes } = {}) {
+export async function gerarFofoca({ alvo, sala, privada, ocupantes, tipo } = {}) {
   const nome = String(alvo || "O alvo").trim() || "O alvo";
   const roomName = String(sala || "uma sala").trim() || "uma sala";
+  const tipoSala =
+    String(tipo || (privada ? "Privada" : "Pública")).trim() || "Sala";
   const people = Array.isArray(ocupantes)
     ? ocupantes.map((item) => String(item || "").trim()).filter(Boolean).slice(0, 5)
     : [];
-  const onde = privada ? "no privado" : `na sala ${roomName}`;
+  const onde =
+    tipoSala === "My Room"
+      ? "no My Room"
+      : privada
+        ? "no privado"
+        : `na sala ${roomName}`;
   const com = people.length ? ` com ${people.join(", ")}` : "";
   const fallback = `🕵️ ${nome} entrou ${onde}${com}! 👀`;
 
   if (!isGeminiConfigured()) return fallback;
 
-  const prompt = `Alvo: ${nome}\nSala: ${roomName}\nPrivada: ${
+  const prompt = `Alvo: ${nome}\nSala: ${roomName}\nTipo: ${tipoSala}\nPrivada: ${
     privada ? "sim" : "nao"
   }\nOutras pessoas: ${
     people.length ? people.join(", ") : "ninguem identificado"

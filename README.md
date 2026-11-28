@@ -326,7 +326,7 @@ A aba **🛡️ Ferramentas para Sala** substituiu o antigo módulo de música. 
 
 ### Modo Detetive (Fofoca)
 
-A aba **🛡️ Ferramentas para Sala** tem duas seções separadas: **Ativar Guardião (Conversa)** e **🕵️ Modo Detetive (Fofoca)**. O Detetive vigia um nick e manda a fofoca no chat da SUA sala quando o alvo muda de sala.
+A aba **🛡️ Ferramentas para Sala** tem duas seções separadas: **Ativar Guardião (Conversa)** e **🕵️ Modo Detetive (Fofoca)**. O Detetive vigia um nick, **informa onde ele está** e avisa quando ele muda de sala.
 
 **Como funciona:**
 
@@ -334,14 +334,18 @@ A aba **🛡️ Ferramentas para Sala** tem duas seções separadas: **Ativar Gu
 - A tabela `detetives_ativos` (`backend/data/radar.db`) guarda `id`, `dono_id`, `sala_do_dono`, `nick_alvo`, `cid_alvo`, timestamps.
 - A ativação exige que o Guardião esteja conectado na `sala_do_dono`; senão retorna **409**.
 - O backend usa o tracker para vigiar o alvo (cliente fake, sem WebSocket) e reage ao hook de troca de sala.
-- O Detetive pega o roster, remove o alvo e o bot, gera a fofoca via Gemini e envia **apenas** para a sala do dono (`guardianBot.sendToRoom`). Se o bot não estiver nessa sala, não envia.
-- Se o Gemini falhar ou estourar a cota, o alerta usa um fallback dramático (ex.: `🕵️ Alvo entrou no privado com Maria! 👀`).
+- **Na ativação**, o bot consulta a sala atual (relation/tracker), o tipo (My Room/AP/privada/pública), a ocupação e o roster, e envia um relatório como:
+  `🕵️ Maria está na sala The Penthouse (My Room).`
+  `👥 sozinho(a) · total 1 pessoa.`
+  `🔗 https://www.imvu.com/next/chat/room-...`
+- **A cada mudança de sala**, o bot envia o relatório atualizado e depois a fofoca dramática do Gemini. Se o Gemini falhar ou estourar a cota, a fofoca usa um fallback.
+- Tudo é enviado **apenas** para a sala do dono (`guardianBot.sendToRoom`). Se o bot não estiver nessa sala, não envia.
 
 **Tutorial no site:**
 
 1. Ative o Guardião na sua sala.
-2. Coloque o nick do alvo no Modo Detetive.
-3. Se ele entrar em qualquer sala privada com alguém, o bot avisa no chat da SUA sala.
+2. Coloque o nick do alvo no Modo Detetive. O bot já responde com a localização atual.
+3. O bot te diz onde ele está (My Room, privada ou pública, com alguém ou sozinho) e avisa quando ele mudar de sala.
 
 **Endpoints:**
 
@@ -356,7 +360,7 @@ A aba **🛡️ Ferramentas para Sala** tem duas seções separadas: **Ativar Gu
 1. No navegador normal, ative o Guardião e um detetive (ex.: `maria123`). O painel lista o detetive.
 2. Abra o site em uma aba anônima ou outro navegador: o `dono_id` é outro e o painel mostra “Nenhum detetive ativo neste navegador”.
 3. O alerta é enviado só para o chat da sala do dono; não vai para outras salas nem para o painel de outro `dono_id`.
-4. Para ver a fofoca, o alvo precisa mudar de sala; o tracker detecta via IMQ/REST e o bot manda a mensagem no chat do dono.
+4. Na ativação, o bot já manda a localização atual do alvo; depois, a cada mudança de sala, manda o relatório atualizado + fofoca no chat do dono.
 
 > No Render free o disco é efêmero: a tabela e o estado do Guardião resetam em deploy/restart. Quando o banco persiste, os watches são restaurados no boot a partir da tabela.
 

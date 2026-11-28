@@ -347,14 +347,14 @@ app.post("/api/detetive/ativar", async (req, res) => {
       nickAlvo: profile.username || nick,
       cidAlvo: profile.cid,
     });
-    const targetName = profile.displayName || profile.username || nick;
-    guardianBot
-      .sendToRoom(
-        salaDoDono,
-        `🕵️ Modo Detetive ativado: vigiando ${targetName}. Quando ele mudar de sala, eu aviso aqui.`
-      )
-      .catch(() => {});
-    res.json({ ok: true, detective: row });
+    const relato = await detective.relatarAlvo(profile).catch(() => "");
+    const mensagem =
+      relato ||
+      `🕵️ Modo Detetive ativado: vigiando ${
+        profile.displayName || profile.username || nick
+      }. Quando ele mudar de sala, eu aviso aqui.`;
+    guardianBot.sendToRoom(salaDoDono, mensagem).catch(() => {});
+    res.json({ ok: true, detective: row, mensagem });
   } catch (error) {
     res.status(500).json({ ok: false, error: error?.message || "Falha ao ativar o detetive." });
   }

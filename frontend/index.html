@@ -368,8 +368,9 @@
             <span class="eyebrow">Fofoca</span>
             <h2 class="font-display">🕵️ Modo Detetive (Fofoca)</h2>
             <p>
-              Escolha um nick para vigiar. Se ele mudar de sala, o Guardião manda a fofoca no chat
-              da SUA sala — e só você vê o painel deste navegador.
+              Escolha um nick para vigiar. O bot te diz onde ele está (My Room, privada ou
+              pública), com quem ou se está sozinho, e avisa quando ele mudar de sala — no chat
+              da SUA sala.
             </p>
           </div>
 
@@ -381,8 +382,8 @@
               </div>
               <h3 class="font-display mt-2 text-xl font-semibold">Vigiar um nick</h3>
               <p class="mt-2 text-sm leading-relaxed text-slate-400">
-                O Detetive usa o Guardião que já está na sua sala para te avisar quando o alvo
-                entrar em uma sala privada com alguém.
+                O Detetive usa o Guardião que já está na sua sala para localizar o alvo e avisar
+                quando ele mudar de sala, com o tipo de sala e os ocupantes.
               </p>
 
               <form id="detectiveForm" class="mt-5" novalidate>
@@ -403,8 +404,9 @@
               </form>
 
               <p class="guardian-note">
-                🕵️ O alerta é enviado só no chat da SUA sala. O painel abaixo mostra apenas os
-                detetives deste navegador; outra pessoa não vê os seus.
+                🕵️ O relatório de localização e os alertas são enviados só no chat da SUA sala.
+                O painel abaixo mostra apenas os detetives deste navegador; outra pessoa não vê os
+                seus.
               </p>
 
               <div id="detectiveError" class="guardian-error hidden"></div>
@@ -425,7 +427,7 @@
               </div>
               <h3 class="font-display mt-2 text-xl font-semibold">Tutorial do Detetive</h3>
               <p class="mt-2 text-sm leading-relaxed text-slate-400">
-                Três passos para receber a fofoca no lugar certo.
+                Três passos para localizar o alvo e receber a fofoca no lugar certo.
               </p>
 
               <ol class="detective-steps">
@@ -440,14 +442,14 @@
                   <span class="detective-step-num">2</span>
                   <div>
                     <strong>Coloque o nick do alvo</strong>
-                    <p>No campo do Modo Detetive e clique em Ativar Detetive.</p>
+                    <p>No campo do Modo Detetive e clique em Ativar Detetive. O bot já responde com a localização atual.</p>
                   </div>
                 </li>
                 <li class="detective-step">
                   <span class="detective-step-num">3</span>
                   <div>
-                    <strong>Se ele entrar em qualquer sala privada com alguém</strong>
-                    <p>O bot vai te avisar no chat da SUA sala!</p>
+                    <strong>O bot te diz onde ele está e quando muda</strong>
+                    <p>Sala pública, privada ou My Room, com alguém ou sozinho — no chat da SUA sala!</p>
                   </div>
                 </li>
               </ol>
