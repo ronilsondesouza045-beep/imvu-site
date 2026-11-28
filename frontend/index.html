@@ -78,7 +78,9 @@
     <main class="relative z-10 mx-auto max-w-6xl px-5 pb-16">
       <nav class="view-tabs" aria-label="Seções do site">
         <button id="tabRadar" class="view-tab is-active" type="button" data-view="radar">📡 Radar</button>
-        <button id="tabRadio" class="view-tab" type="button" data-view="radio">🎧 Rádio para Sala</button>
+        <button id="tabGuardian" class="view-tab" type="button" data-view="guardian">
+          🛡️ <span class="tab-label-full">Ferramentas para Sala</span><span class="tab-label-short">Sala</span>
+        </button>
         <button id="tabLook" class="view-tab" type="button" data-view="look">
           🕵️ <span class="tab-label-full">Extrator de Look</span><span class="tab-label-short">Look</span>
         </button>
@@ -234,156 +236,119 @@
 
       </div>
 
-      <div id="radioView" class="hidden">
-        <section class="radio-hero">
-          <span class="eyebrow">DJ Bot · IMVU</span>
-          <h1 class="font-display">Música na sua sala.</h1>
-          <p>Ative o bot, dê Moderador a ele e peça QUALQUER música. O bot busca no YouTube e toca a fila na sala.</p>
+      <div id="guardianView" class="hidden">
+        <section class="guardian-hero">
+          <span class="eyebrow">🛡️ Ferramentas para Sala · IMVU</span>
+          <h1 class="font-display">Guardião de Sala.</h1>
+          <p>
+            Um companheiro que fica online 24/7 na sua sala, dá boas-vindas a quem chega e
+            conversa com os visitantes usando uma IA local — sem APIs pagas.
+          </p>
         </section>
 
-        <section id="radioAdminWarning" class="radio-admin-warning" role="note" aria-label="Instruções do DJ">
-          <div class="radio-admin-warning-icon" aria-hidden="true">!</div>
-          <div>
-            <strong>Como tocar na sua sala</strong>
-            <p>Copie o link, cole no <b>Rádio da sua sala</b> no IMVU, dê <b>Moderador</b> para o bot e digite <code>!play</code> no chat.</p>
-          </div>
-        </section>
-
-        <section id="radioGrid" class="grid gap-4 lg:grid-cols-[1.1fr_.9fr]">
+        <section class="grid gap-4 lg:grid-cols-[1.1fr_.9fr]">
           <article class="card p-5">
             <div class="flex items-start justify-between gap-3">
-              <div class="eyebrow-sm">Ativar DJ</div>
-              <span class="tag tag-private">BOT</span>
+              <div class="eyebrow-sm">Ativar Guardião de Sala</div>
+              <span class="tag tag-private">24h</span>
             </div>
-            <h2 class="font-display mt-2 text-2xl font-semibold">DJ para Sala</h2>
+            <h2 class="font-display mt-2 text-2xl font-semibold">Bot de Companhia</h2>
             <p class="mt-2 text-sm leading-relaxed text-slate-400">
-              O bot entra na sala, busca qualquer música no YouTube e toca uma de cada vez. Use o ID da sua sala.
+              O Guardião entra na sala, monitora o chat e mantém a conversa com os visitantes.
+              Use o ID da sua sala do IMVU.
             </p>
 
-            <form id="radioForm" class="mt-5" novalidate>
-              <label for="radioRoomInput" class="radio-label">ID da sala</label>
-              <div class="radio-input-row">
+            <form id="guardianForm" class="mt-5" novalidate>
+              <label for="guardianRoomInput" class="guardian-label">Digite o ID da sua Sala do IMVU</label>
+              <div class="guardian-input-row">
                 <input
-                  id="radioRoomInput"
-                  class="radio-input"
+                  id="guardianRoomInput"
+                  class="guardian-input"
                   type="text"
                   placeholder="ex: 391509865-1"
                   autocomplete="off"
                   spellcheck="false"
                   maxlength="32"
-                  aria-label="ID da sala do IMVU"
+                  aria-label="ID da sua sala do IMVU"
                 />
-                <button id="radioJoinBtn" class="btn-primary" type="submit">Ativar DJ Bot</button>
+                <button id="guardianJoinBtn" class="btn-primary" type="submit">Ativar Guardião 24h</button>
               </div>
             </form>
 
-            <form id="radioSongForm" class="radio-song-form" novalidate>
-              <label for="radioSongInput" class="radio-label">Pedir música</label>
-              <div class="radio-input-row">
-                <input
-                  id="radioSongInput"
-                  class="radio-input"
-                  type="text"
-                  placeholder="QUALQUER música: ex. Michael Jackson - Billie Jean"
-                  autocomplete="off"
-                  spellcheck="false"
-                  maxlength="160"
-                  aria-label="Nome da música ou link do YouTube"
-                />
-                <button id="radioSongBtn" class="btn-primary" type="submit">Pedir música</button>
-              </div>
-              <p class="radio-hint">Digite o nome ou cole um link do YouTube. A música entra na fila.</p>
-            </form>
-
-            <div class="radio-commands">
-              <div class="eyebrow-sm">Comandos no chat</div>
-              <div class="radio-command">
-                <code>!play nome-da-musica</code>
-                <span>Adiciona QUALQUER música à fila (ex.: !play Anitta)</span>
-              </div>
-              <div class="radio-command">
-                <code>!skip</code>
-                <span>Pula para a próxima música da fila</span>
-              </div>
-              <div class="radio-command">
-                <code>!stop</code>
-                <span>Limpa a fila e para a música</span>
-              </div>
-            </div>
-
-            <p class="radio-warning">
-              ⚠️ O bot leva 1,5s para responder para evitar banimentos. Use apenas na sua sala privada.
+            <p class="guardian-note">
+              🛡️ O Guardião dará boas-vindas aos visitantes e conversará com eles automaticamente.
+              Ele respeita um intervalo de 5s por pessoa para evitar flood no IMVU.
             </p>
           </article>
 
           <article class="card p-5">
             <div class="flex items-center justify-between gap-3">
-              <div class="eyebrow-sm">Status do bot</div>
-              <div id="radioStatus" class="room-status status-idle">
+              <div class="eyebrow-sm">Status do Guardião</div>
+              <div id="guardianStatus" class="room-status status-idle">
                 <span class="dot"></span>
-                <span id="radioStatusText">Desconectado</span>
+                <span id="guardianStatusText">Desconectado</span>
               </div>
             </div>
 
-            <div id="radioEmpty" class="radio-empty">
+            <div id="guardianEmpty" class="guardian-empty">
               <div class="room-icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none">
-                  <path d="M4 14v-2a8 8 0 0 1 16 0v2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
-                  <path d="M4 14h3v5H5a1 1 0 0 1-1-1v-4Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" />
-                  <path d="M20 14h-3v5h2a1 1 0 0 0 1-1v-4Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" />
+                  <path
+                    d="M12 3 5 6v5c0 4.2 2.9 7.6 7 9 4.1-1.4 7-4.8 7-9V6l-7-3Z"
+                    stroke="currentColor"
+                    stroke-width="1.6"
+                    stroke-linejoin="round"
+                  />
+                  <path
+                    d="m9.5 12 1.8 1.8 3.4-3.6"
+                    stroke="currentColor"
+                    stroke-width="1.6"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
                 </svg>
               </div>
-              <p id="radioEmptyTitle" class="font-display mt-4 text-base font-semibold text-slate-300">
-                Bot fora da sala
+              <p id="guardianEmptyTitle" class="font-display mt-4 text-base font-semibold text-slate-300">
+                Guardião fora da sala
               </p>
-              <p id="radioEmptyText" class="mx-auto mt-1 max-w-xs text-xs leading-relaxed text-slate-500">
-                Informe o ID da sua sala para ativar o DJ.
+              <p id="guardianEmptyText" class="mx-auto mt-1 max-w-xs text-xs leading-relaxed text-slate-500">
+                Informe o ID da sua sala para ativar o Guardião 24h.
               </p>
             </div>
 
-            <div id="radioContent" class="hidden">
-              <div class="radio-kv">
+            <div id="guardianContent" class="hidden">
+              <div class="guardian-kv">
                 <span>Sala</span>
-                <strong id="radioRoomName">—</strong>
+                <strong id="guardianRoomName">—</strong>
               </div>
-              <div class="radio-kv">
+              <div class="guardian-kv">
                 <span>ID</span>
-                <code id="radioRoomId">—</code>
+                <code id="guardianRoomId">—</code>
               </div>
-              <div class="radio-kv">
-                <span>Fila</span>
-                <strong id="radioQueue">0 músicas</strong>
-              </div>
-              <div class="radio-now">
-                <div class="eyebrow-sm">Tocando agora</div>
-                <div id="radioNow" class="radio-now-name">—</div>
-                <a id="radioLink" class="radio-link" href="#" target="_blank" rel="noopener">—</a>
-              </div>
-              <div class="radio-kv">
-                <span>Link do rádio</span>
-                <div class="radio-link-row">
-                  <input
-                    id="radioStreamInput"
-                    class="radio-input mono"
-                    type="text"
-                    readonly
-                    value=""
-                    aria-label="Link do rádio"
-                  />
-                  <button id="radioCopyStreamBtn" class="btn-ghost" type="button">Copiar</button>
+              <div class="guardian-stats">
+                <div class="guardian-stat">
+                  <span>Boas-vindas</span>
+                  <strong id="guardianWelcomes">0</strong>
+                </div>
+                <div class="guardian-stat">
+                  <span>Respostas</span>
+                  <strong id="guardianReplies">0</strong>
+                </div>
+                <div class="guardian-stat">
+                  <span>Assinatura</span>
+                  <strong id="guardianSubscription">—</strong>
                 </div>
               </div>
-              <button id="radioDisconnectBtn" class="btn-ghost mt-4 w-full hidden" type="button">
-                Desconectar bot
+              <div class="guardian-log">
+                <div class="eyebrow-sm">Atividade recente</div>
+                <div id="guardianLog" class="guardian-log-list">Nenhuma atividade ainda.</div>
+              </div>
+              <button id="guardianDisconnectBtn" class="btn-ghost mt-4 w-full hidden" type="button">
+                Desligar Guardião
               </button>
             </div>
 
-            <div id="radioError" class="radio-error hidden"></div>
-
-            <div class="radio-meta">
-              <span>Anti-ban <strong id="radioAntiBan">1,5s</strong></span>
-              <span class="mono">!play nome-da-musica · !skip · !stop</span>
-            </div>
+            <div id="guardianError" class="guardian-error hidden"></div>
           </article>
         </section>
       </div>
@@ -563,7 +528,7 @@
 
     <script src="config.js"></script>
     <script src="app.js"></script>
-    <script src="radio.js"></script>
+    <script src="guardian.js"></script>
     <script>
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => {

@@ -8,8 +8,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import { RadarTracker } from "./src/tracker.js";
 import { safeNick } from "./src/imvu.js";
 import { pushAvailable, pushPublicKey } from "./src/push.js";
-import { musicBot } from "./src/musicBot.js";
-import { radioStream } from "./src/radioStream.js";
+import { guardianBot } from "./src/guardianBot.js";
 import { initTelegramBot } from "./src/telegramBot.js";
 import { CinemaService } from "./src/cinema.js";
 import { SITE_URL } from "./src/site.js";
@@ -74,20 +73,11 @@ app.get("/health", (_req, res) => {
   });
 });
 
-const requestBase = (req) => {
-  const configured = String(process.env.PUBLIC_BASE_URL || process.env.RENDER_EXTERNAL_URL || "").replace(/\/+$/, "");
-  if (configured) return configured;
-  const proto = String(req?.headers?.["x-forwarded-proto"] || (req?.secure ? "https" : "http")).split(",")[0].trim();
-  const host = String(req?.headers?.["x-forwarded-host"] || req?.headers?.host || `localhost:${PORT}`).split(",")[0].trim();
-  return `${proto}://${host}`;
-};
-const radioUrlFor = (req) => `${requestBase(req)}/radio.mp3`;
-
 app.get("/api/status", (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.json({
     ok: true,
-    bot: { ...musicBot.status(), radioUrl: radioUrlFor(req) },
+    bot: guardianBot.status(),
   });
 });
 
@@ -167,7 +157,7 @@ app.get("/api/push/key", (_req, res) => {
   res.json({ enabled: pushAvailable(), key: pushPublicKey() });
 });
 
-// ---------------- Music Bot / Radio ----------------
+// ---------------- Guardião de Sala (bot de companhia) ----------------
 
 const botActionTimes = new Map();
 
@@ -183,77 +173,48 @@ function allowBotAction(key, intervalMs) {
   return true;
 }
 
-app.get("/api/bot/status", (req, res) => {
-  res.setHeader("Cache-Control", "no-store");
-  res.json({ ok: true, status: { ...musicBot.status(), radioUrl: radioUrlFor(req) } });
-});
-
-app.post("/api/bot/play", async (req, res) => {
-  const ip = String(req.ip || req.socket.remoteAddress || "unknown");
-  if (!allowBotAction(`play:${ip}`, 3_000)) {
-    res.status(429).json({ ok: false, error: "Aguarde alguns segundos antes de pedir outra música." });
-    return;
-  }
-
-  const query = String(req.body?.query || "").trim().slice(0, 160);
-  if (!query) {
-    res.status(400).json({ ok: false, error: "Digite o nome da música." });
-    return;
-  }
-
-  const status = musicBot.status();
-  if (!status.connected) {
-    res.status(409).json({
-      ok: false,
-      error: "Ative o DJ Bot em uma sala antes de pedir música.",
-      status,
-    });
-    return;
-  }
-
+const keepaliveHandler = async (_req, res) => {
   try {
-    const result = await musicBot.enqueuePlay(query, { source: "site" });
+    const status = await guardianBot.keepalive();
     res.setHeader("Cache-Control", "no-store");
-    res.json({ ...result, status: musicBot.status() });
+    res.json({ ok: true, status });
   } catch (error) {
     res.status(502).json({
       ok: false,
-      error: error?.message || "Não consegui buscar essa música.",
-      status: musicBot.status(),
+      error: error?.message || "Falha no keepalive do Guardiao.",
+      status: guardianBot.status(),
     });
   }
-});
+};
 
-// Stream MP3 contínuo por sala (o media_player do IMVU aponta para cá).
-app.get("/api/radio/:roomId/:file", (req, res) => {
-  radioStream.handleRequest(req, res, req.params.roomId, req.params.file);
-});
-
-app.get("/radio.mp3", (req, res) => {
-  // Stream contínuo: nunca responde 404; sem música toca silêncio em loop.
-  req.setTimeout(0);
-  res.setTimeout(0);
-  radioStream.handlePublicRequest(req, res, String(musicBot.roomId || ""));
+app.get("/api/bot/status", (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ ok: true, status: guardianBot.status() });
 });
 
 app.post("/api/bot/join", async (req, res) => {
+  const roomId = String(req.body?.roomId || "").trim();
+  const modo = String(req.body?.modo || "guardiao").trim().toLowerCase();
+  if (!/^\d+-\d+$/.test(roomId)) {
+    res.status(400).json({ ok: false, error: "ID de sala invalido. Use o formato 123456-1." });
+    return;
+  }
+  if (modo !== "guardiao") {
+    res.status(400).json({ ok: false, error: "Modo invalido. Use modo=guardiao." });
+    return;
+  }
+
   const ip = String(req.ip || req.socket.remoteAddress || "unknown");
   if (!allowBotAction(`join:${ip}`, 8_000)) {
     res.status(429).json({ ok: false, error: "Aguarde alguns segundos antes de mover o bot de novo." });
     return;
   }
 
-  const roomId = String(req.body?.roomId || "").trim();
-  if (!/^\d+-\d+$/.test(roomId)) {
-    res.status(400).json({ ok: false, error: "ID de sala invalido. Use o formato 123456-1." });
-    return;
-  }
-
   try {
-    const status = await musicBot.join(roomId);
+    const status = await guardianBot.join(roomId, { modo });
     res.json({ ok: true, status });
   } catch (error) {
-    const status = musicBot.status();
+    const status = guardianBot.status();
     const code = status.configured ? 502 : 503;
     res.status(code).json({
       ok: false,
@@ -271,16 +232,20 @@ app.post("/api/bot/leave", async (req, res) => {
   }
 
   try {
-    const status = await musicBot.leave({ logout: true });
+    const status = await guardianBot.leave({ logout: true });
     res.json({ ok: true, status });
   } catch (error) {
     res.status(502).json({
       ok: false,
-      error: error?.message || "Falha ao desconectar o bot.",
-      status: musicBot.status(),
+      error: error?.message || "Falha ao desconectar o Guardiao.",
+      status: guardianBot.status(),
     });
   }
 });
+
+// Ping externo (ex.: cron-job.org) para manter o Render acordado 24h.
+app.get("/api/bot/keepalive", keepaliveHandler);
+app.post("/api/bot/keepalive", keepaliveHandler);
 
 app.get("/api/avatar", async (req, res) => {
   const url = String(req.query.u || "");
@@ -323,7 +288,7 @@ app.get("/api/sala-2d/:roomId", async (req, res) => {
     }
 
     const banned = new Set([String(tracker.api.cid || "")]);
-    const botCid = musicBot.client?.rest?.cid;
+    const botCid = guardianBot.client?.rest?.cid;
     if (botCid) banned.add(String(botCid));
 
     const occupants = people
@@ -633,10 +598,9 @@ function shutdown(signal) {
     /* ignora */
   }
   tracker.destroy();
-  radioStream.shutdown();
   cinema.shutdown();
   telegram.stop();
-  void musicBot.shutdown().catch(() => {});
+  void guardianBot.shutdown().catch(() => {});
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 5_000).unref();
 }
@@ -654,6 +618,9 @@ server.listen(PORT, () => {
   log.info(`[server] IMVU Radar backend v${VERSION} em http://localhost:${PORT}`);
   log.info(`[server] WebSocket no mesmo host/porta · max watchers ${MAX_WATCHERS}`);
   log.info(`[server] Telegram bot: ${telegram.enabled ? "ativo" : "desligado (sem token)"}`);
+  guardianBot.resume().catch((error) => {
+    log.warn(`[guardian] resume falhou: ${error?.message || error}`);
+  });
 });
 
 // Modo Cinema 3D: hotfix de overlay (deploy 2026-11-27).

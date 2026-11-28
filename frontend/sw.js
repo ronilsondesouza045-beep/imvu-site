@@ -1,11 +1,12 @@
 ﻿/* IMVU Radar - service worker: cache do app + Web Push */
 
-const CACHE_NAME = 'imvu-radar-v9';
+const CACHE_NAME = 'imvu-radar-v10';
 const urlsToCache = [
   '/imvu-site/',
   '/imvu-site/index.html',
   '/imvu-site/style.css',
-  '/imvu-site/app.js'
+  '/imvu-site/app.js',
+  '/imvu-site/guardian.js'
 ];
 
 self.addEventListener('install', event => {
@@ -25,8 +26,40 @@ self.addEventListener('activate', event => {
 });
 
 self.addEventListener('fetch', event => {
+  const request = event.request;
+  if (request.method !== 'GET') return;
+
+  const url = new URL(request.url);
+  const sameOrigin = url.origin === self.location.origin;
+  const isShell =
+    sameOrigin && (request.mode === 'navigate' || /\.(?:html|js|css)$/i.test(url.pathname));
+
+  // App shell: network-first para o deploy novo aparecer sem ficar preso no cache.
+  if (isShell) {
+    event.respondWith(
+      fetch(request)
+        .then(response => {
+          if (response && response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then(cache => cache.put(request, copy)).catch(() => {});
+          }
+          return response;
+        })
+        .catch(async () => {
+          const cached = await caches.match(request);
+          if (cached) return cached;
+          if (request.mode === 'navigate') {
+            const shell = await caches.match('/imvu-site/index.html');
+            if (shell) return shell;
+          }
+          return Response.error();
+        })
+    );
+    return;
+  }
+
   event.respondWith(
-    caches.match(event.request).then(response => response || fetch(event.request))
+    caches.match(request).then(response => response || fetch(request))
   );
 });
 

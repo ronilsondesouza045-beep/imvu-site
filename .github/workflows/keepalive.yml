@@ -10,4 +10,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Ping Render backend
-        run: curl -fsS --max-time 30 https://imvu-radar-backend.onrender.com/health
+        run: |
+          curl -fsS --max-time 30 https://imvu-radar-backend.onrender.com/health
+          curl -fsS --max-time 30 https://imvu-radar-backend.onrender.com/api/bot/keepalive

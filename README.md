@@ -47,8 +47,10 @@ imvu-site/
 │  ├─ src/
 │  │  ├─ imvu.js         # REST do IMVU (login, resolve, sala, roster, avatar)
 │  │  ├─ imq.js          # IMQ (connect, subscribe, unsubscribe, presença)
-│  │  ├─ tracker.js      # rastreador (não alterado pelo módulo de rádio)
-│  │  └─ musicBot.js     # bot de rádio (@imvu/client + @imvu/imq)
+│  │  ├─ tracker.js      # rastreador de presença
+│  │  ├─ aiEngine.js     # IA local do Guardião (regex + respostas)
+│  │  ├─ subscriptions.js# assinatura do Guardião no SQLite
+│  │  └─ guardianBot.js  # bot de companhia (@imvu/client)
 │  ├─ package.json
 │  ├─ .env               # credenciais + portas (NÃO commitar)
 │  └─ .env.example
@@ -56,7 +58,7 @@ imvu-site/
 │  ├─ index.html
 │  ├─ style.css
 │  ├─ app.js             # rastreador
-│  ├─ radio.js           # aba Rádio para Sala
+│  ├─ guardian.js        # aba Ferramentas para Sala (Guardião)
 │  ├─ sw.js / manifest.json / icons/
 │  ├─ config.js          # URL do backend no deploy
 │  ├─ vercel.json
@@ -129,26 +131,24 @@ TARGET_ROOM_SCAN=800
 OWN_ROOM_SCAN=120
 CATVU_RETRY_MS=20000
 
-# Music Bot (conta separada; para usar a conta do rastreador, BOT_ALLOW_SAME_ACCOUNT=1)
+# Guardião de Sala (conta separada; para usar a conta do rastreador, BOT_ALLOW_SAME_ACCOUNT=1)
 BOT_EMAIL=seu_email_do_bot@gmail.com
 BOT_PASSWORD=sua_senha_do_bot
 BOT_USERNAME=nome_do_bot
 BOT_ALLOW_SAME_ACCOUNT=0
 BOT_SEND_INTERVAL_MS=1500
-# URL publica do backend para o stream MP3 (no Render, RENDER_EXTERNAL_URL e automatica)
-PUBLIC_BASE_URL=https://seu-backend.onrender.com
-# Segredo do token do stream (opcional; se vazio, aleatorio por processo)
-RADIO_SECRET=
+GUARDIAN_COOLDOWN_MS=5000
+GUARDIAN_TRIAL_HOURS=720
 ```
 
 | Variável | Para que serve |
 |---|---|
 | `IMVU_USER` / `IMVU_PASS` | conta usada pelo rastreador para login e IMQ |
-| `BOT_EMAIL` / `BOT_USERNAME` / `BOT_PASSWORD` | conta do bot de rádio (recomendado: separada do rastreador) |
+| `BOT_EMAIL` / `BOT_USERNAME` / `BOT_PASSWORD` | conta do Guardião (recomendado: separada do rastreador) |
 | `BOT_ALLOW_SAME_ACCOUNT` | `1` permite reutilizar a conta do rastreador no bot; padrão `0` (bloqueia) |
 | `BOT_SEND_INTERVAL_MS` | intervalo mínimo entre mensagens do bot (padrão 1500 ms) |
-| `PUBLIC_BASE_URL` | URL pública do backend usada no stream MP3; no Render, `RENDER_EXTERNAL_URL` é usada automaticamente |
-| `RADIO_SECRET` | segredo do token do stream (opcional; sem ele, o token é aleatório por processo) |
+| `GUARDIAN_COOLDOWN_MS` | intervalo mínimo entre respostas para a mesma pessoa (padrão 5000 ms) |
+| `GUARDIAN_TRIAL_HOURS` | duração da ativação/renovação da assinatura da sala (padrão 720 h) |
 | `CORS_ORIGIN` | `*` ou lista de origens separadas por vírgula |
 | `MAX_WATCHERS` | limite de navegadores vigiando ao mesmo tempo |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | chaves Web Push (gere com `npx web-push generate-vapid-keys --json`) |
@@ -166,7 +166,7 @@ RADIO_SECRET=
 | `FRIENDS_HINT_MS` | consulta da lista de salas dos amigos, fonte para sala de terceiro (padrão 5000) |
 | `PRESENCE_TRUST_MS` | janela em que um evento de sala do IMQ vence uma relation presa na My Room (padrão 600000) |
 
-A conta em `IMVU_USER` precisa existir e conseguir logar na API. Use uma conta dedicada; nunca coloque as credenciais no frontend. A conta do bot (`BOT_*`) deve ser, de preferência, **outra** conta, com permissão para entrar na sala onde o DJ vai tocar e ser **Admin** dela. Para reutilizar a conta do rastreador, veja `BOT_ALLOW_SAME_ACCOUNT` na seção do Music Bot.
+A conta em `IMVU_USER` precisa existir e conseguir logar na API. Use uma conta dedicada; nunca coloque as credenciais no frontend. A conta do bot (`BOT_*`) deve ser, de preferência, **outra** conta, com permissão para entrar na sala onde o Guardião vai atuar. Para reutilizar a conta do rastreador, veja `BOT_ALLOW_SAME_ACCOUNT` na seção do Guardião de Sala.
 
 ---
 
@@ -275,76 +275,40 @@ O backend guarda as assinaturas em memória. Se o Render reiniciar, reative os a
 
 Abaixo de 640px o site muda para um layout compacto: hero curto, cards de alvo/sala lado a lado, ocupantes em 3 colunas e painel de alertas como bottom sheet. Tudo cabe na tela do celular sem precisar descer para ver sala e ocupantes.
 
-### Music Bot / DJ para Sala
+### Guardião de Sala (bot de companhia)
 
-O site ganhou a aba **🎧 Rádio para Sala**, agora com fila e busca livre no YouTube. O bot usa `@imvu/client` e `@imvu/imq` para logar, entrar na sala, ouvir o chat e responder aos comandos.
+A aba **🛡️ Ferramentas para Sala** substituiu o antigo módulo de música. O Guardião usa `@imvu/client` para logar, entrar na sala, escutar o chat e responder. A "IA" é local: `backend/src/aiEngine.js` classifica cada mensagem por regex (saudação, sentimento, despedida e fallback) e escolhe uma resposta pré-definida. Não há API paga, YouTube, FFmpeg ou stream de áudio.
 
-**O controle automático do rádio é da conta dona da sala (Host).** O IMVU não tem um papel "Admin": o **Host é o dono da sala**. Dá para adicionar o bot como **Moderador** (Web/Desktop: **My Rooms > sala > engrenagem > Settings > Choose Moderators**; Classic: **Chat Rooms > Manage > Edit > Room Moderators**; Mobile: **Settings > Manage Moderators**; o bot precisa estar na lista de amigos do dono), mas no teste o servidor negou `media_targets` e o update do `media_player` para moderador (`not_allowed_to_perform_operation` / `Not authorized`). Para tocar automático, use a **conta dona da sala como conta do bot** (`BOT_USERNAME` = dono; tracker pode continuar em `IMVU_USER`) ou uma **sala que o próprio bot seja dono**. Sem isso, o bot manda o link MP3 no chat; copie em **Media > Radio Streaming > Load** e o áudio funciona.
+**O que ele faz:**
 
-**Fila por sala.** Cada `!play` adiciona uma música à fila e o bot toca uma de cada vez. `!skip` pula para a próxima e `!stop` limpa a fila e para. O backend mantém um stream MP3 contínuo por sala em `/api/radio/<sala>/<token>.mp3`; o áudio do YouTube é extraído pelo `yt-dlp` e convertido em MP3 128 kbps pelo `ffmpeg-static`. O link do YouTube em si não é MP3 nem contínuo, por isso o proxy é necessário.
+- Dá boas-vindas a cada pessoa que entra: `👋 Bem-vindo(a) à sala, [Nick]! Fique à vontade.`
+- Responde no chat público usando a IA local.
+- **Anti-flood:** no máximo uma resposta a cada **5 s por pessoa** (`GUARDIAN_COOLDOWN_MS`) e uma fila global com intervalo mínimo de **1500 ms** entre mensagens (`BOT_SEND_INTERVAL_MS`).
+- Mantém a presença com o keepalive de 45 s do IMQ e **reentra automaticamente** se cair (com backoff), enquanto a assinatura da sala estiver ativa.
+- Persiste a sala ativa no SQLite (`guardiao_estado`) e **retoma sozinho após restart/deploy** do backend, desde que a assinatura continue válida.
+- **Assinatura/VIP:** a ativação cria ou renova um registro em SQLite (`backend/data/radar.db`, tabela `assinaturas_guardiao`) por `GUARDIAN_TRIAL_HOURS` (padrão 720 h). Um watchdog verifica a cada 60 s; se a assinatura expirar, o bot sai da sala.
 
-**Conta:** recomendado usar uma conta separada do rastreador. Para reutilizar a conta do rastreador, defina `BOT_ALLOW_SAME_ACCOUNT=1` e use as mesmas `BOT_USERNAME`/`BOT_PASSWORD` de `IMVU_USER`/`IMVU_PASS`. No teste com `tropinha1` o radar continuou `loggedIn/IMQ ready` e o bot ficou na sala `The Penthouse`; o painel mostra o aviso de conta compartilhada. A conta precisa ser registrada/antiga: a Guest nova `VUmusic` foi recusada no join com `CHAT_PARTICIPANT-011`; a `tropinha1` entrou.
-
-### Modo de manutenção do Music Bot
-
-Para pausar **somente a música** sem afetar o radar:
-
-1. Defina `BOT_MAINTENANCE=true` no `backend/.env` e em **Render > Environment**.
-2. Salve/redeploy. O backend não loga a conta do bot, não inicia ffmpeg/stream e:
-   - `/api/status` retorna `{ maintenance: true }`;
-   - `/api/bot/*` e `/api/radio/*` retornam **503** com `O bot de música está em manutenção. Voltamos dia 23!`;
-   - a aba do site mostra o card de manutenção e os inputs ficam desativados;
-   - o tracker, o `/health`, o WebSocket do radar e o resto do site continuam normais.
-3. Para voltar no dia 23, basta trocar para `BOT_MAINTENANCE=false` (ou remover a variável), salvar e reiniciar/redeploy. Não precisa alterar código; depois ative o bot na sala normalmente.
-
-Configuração em `backend/.env`:
-
-```env
-BOT_EMAIL=seu_email_do_bot@gmail.com
-BOT_PASSWORD=sua_senha_do_bot
-BOT_USERNAME=nome_do_bot
-BOT_ALLOW_SAME_ACCOUNT=0
-BOT_SEND_INTERVAL_MS=1500
-PUBLIC_BASE_URL=https://seu-backend.onrender.com
-RADIO_SECRET=uma_string_longa_opcional
-```
-
-No Render, adicione essas variáveis em **Environment**. O `RENDER_EXTERNAL_URL` é automático e usado como base do stream quando `PUBLIC_BASE_URL` não está definido. No deploy atual o bot está com a conta do rastreador (`BOT_USERNAME=tropinha1`, `BOT_ALLOW_SAME_ACCOUNT=1`).
-
-**Dependências e execução:**
-
-```powershell
-cd C:\Users\ronis\Desktop\imvu-site\backend
-npm install
-# as libs novas: ytdl-core, play-dl e ffmpeg-static
-node server.js
-```
-
-O `postinstall` baixa o binário standalone do `yt-dlp` em `backend/bin` (Windows/Linux) e o `ffmpeg-static` baixa o `ffmpeg`. O `yt-dlp` é o extrator principal; `play-dl` e `ytdl-core` ficam como fallback. Em servidor/datacenter o YouTube pode bloquear a extração; nesse caso o bot avisa no chat e o site mostra o erro.
+**Conta:** recomendado usar uma conta separada do rastreador. Para reutilizar a conta do rastreador, defina `BOT_ALLOW_SAME_ACCOUNT=1` e use as mesmas `BOT_USERNAME`/`BOT_PASSWORD`. A conta precisa ser registrada/antiga: contas Guest novas podem ser recusadas no join com `CHAT_PARTICIPANT-011`.
 
 **Como usar:**
 
-1. Abra o site, aba **🎧 Rádio para Sala**, cole o ID da sala e clique em **Ativar DJ Bot**.
-2. Dê **Admin** ao nick do bot na sala.
-3. Peça **qualquer música** no campo **Pedir música** do site ou no chat:
-   - `!play Michael Jackson - Billie Jean` — busca no YouTube e adiciona à fila;
-   - `!skip` — pula para a próxima da fila;
-   - `!stop` — limpa a fila e para a música.
-4. O botão **Desconectar bot** chama `POST /api/bot/leave` e encerra a sessão; `!stop` não desconecta o bot.
-
-**Anti-ban:** toda mensagem passa por uma fila com intervalo mínimo de **1500 ms**, cooldown de 2,5 s por usuário e limite de 12 mensagens pendentes. O bot também limita a fila a 30 músicas.
+1. Abra o site e clique na aba **🛡️ Ferramentas para Sala**.
+2. Cole o ID da sua sala do IMVU (ex.: `391509865-1`) e clique em **Ativar Guardião 24h**. O site envia `POST /api/bot/join` com `{ "roomId": "...", "modo": "guardiao" }`.
+3. Entre na sala com sua conta e mande um **"Oi"**. O Guardião deve responder em até 5 s.
+4. Para parar, clique em **Desligar Guardião** (ou chame `POST /api/bot/leave`).
 
 **Endpoints:**
 
 | Método | Rota | Função |
 |---|---|---|
-| `POST` | `/api/bot/join` | body `{ "roomId": "391509865-1" }`; loga e entra na sala |
+| `GET` | `/api/bot/status` | estado do Guardião, sala, boas-vindas, respostas, assinatura e erros |
+| `POST` | `/api/bot/join` | body `{ "roomId": "391509865-1", "modo": "guardiao" }`; loga e entra na sala |
 | `POST` | `/api/bot/leave` | sai da sala e faz logout do bot |
-| `POST` | `/api/bot/play` | body `{ "query": "Michael Jackson" }`; busca e adiciona à fila |
-| `GET` | `/api/bot/status` | estado do bot, sala, fila, música atual e erros |
-| `GET` | `/api/radio/<sala>/<token>.mp3` | stream MP3 contínuo consumido pelo media_player |
+| `GET` / `POST` | `/api/bot/keepalive` | renova a presença no chat e serve de ping para o Render |
 
-O bot precisa ter permissão para entrar na sala (dono, amigo ou convite) e ser Admin para trocar o áudio. As rotas têm limite de 8 s por IP no join, 3 s no play e 2,5 s no leave; se quiser fechar mais o acesso, coloque autenticação na frente delas.
+**Keepalive no Render:** o plano free dorme sem tráfego. Configure um cron externo (cron-job.org, UptimeRobot ou GitHub Actions) para chamar `GET /api/bot/keepalive` a cada 5–10 minutos. O endpoint também renova a presença do bot. O keepalive interno do IMQ (45 s) mantém a conexão viva enquanto o processo estiver acordado.
+
+**Limitações:** o bot precisa de permissão para entrar na sala e o IMVU pode recusar contas Guest novas. Não há áudio, fila de músicas nem comandos `!play`/`!skip`/`!stop` neste módulo.
 
 ---
 

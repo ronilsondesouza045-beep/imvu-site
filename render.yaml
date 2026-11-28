@@ -35,13 +35,13 @@
         sync: false
       - key: BOT_SEND_INTERVAL_MS
         value: "1500"
+      - key: GUARDIAN_TRIAL_HOURS
+        value: "720"
+      - key: GUARDIAN_COOLDOWN_MS
+        value: "5000"
       - key: TELEGRAM_TOKEN
         sync: false
       - key: MAX_TELEGRAM_ALVOS
         value: "30"
       - key: MAX_TELEGRAM_ALVOS_POR_CHAT
         value: "3"
-      - key: PUBLIC_BASE_URL
-        sync: false
-      - key: RADIO_SECRET
-        sync: false
