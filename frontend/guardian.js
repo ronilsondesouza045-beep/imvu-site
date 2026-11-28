@@ -41,6 +41,7 @@
     detectiveError: $("#detectiveError"),
     detectiveList: $("#detectiveList"),
     detectiveCount: $("#detectiveCount"),
+    detectiveTutorial: $("#detectiveTutorial"),
     toasts: $("#toasts"),
   };
 
@@ -53,6 +54,20 @@
   const GUARD_ROOM_KEY = "guarding_room_id";
   const DONO_KEY = "detetive_dono_id";
   const ROOM_ID = /^\d+-\d+$/;
+
+  // No desktop o tutorial fica aberto; no celular recolhe para o painel
+  // principal caber sem empurrar as ferramentas para baixo.
+  const tutorialMedia = window.matchMedia("(max-width: 640px)");
+  const syncDetectiveTutorial = () => {
+    if (!els.detectiveTutorial) return;
+    els.detectiveTutorial.open = !tutorialMedia.matches;
+  };
+  syncDetectiveTutorial();
+  if (typeof tutorialMedia.addEventListener === "function") {
+    tutorialMedia.addEventListener("change", syncDetectiveTutorial);
+  } else if (typeof tutorialMedia.addListener === "function") {
+    tutorialMedia.addListener(syncDetectiveTutorial);
+  }
 
   function readGuardRoom() {
     try {
