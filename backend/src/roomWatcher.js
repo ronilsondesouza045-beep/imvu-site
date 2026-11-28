@@ -103,7 +103,9 @@ export function createRoomWatcherManager({
   tracker,
   guardianBot = null,
   log = console,
-  onNewOccupant = null,
+  onOccupantJoin = null,
+  onOccupantLeave = null,
+  onRoomChange = null,
   intervalMs = Number(process.env.DETECTIVE_ROOM_WATCH_MS) || DEFAULT_INTERVAL_MS,
   fetchSnapshot = fetchRoomSnapshot,
 } = {}) {
@@ -214,6 +216,37 @@ export function createRoomWatcherManager({
     return { people, blocked: false, status };
   }
 
+  function buildOccupantMap(people) {
+    const map = new Map();
+    for (const person of people || []) {
+      const personCid = cidOf(person?.cid);
+      if (!personCid || personCid === botCid()) continue;
+      map.set(personCid, { ...person, cid: personCid });
+    }
+    return map;
+  }
+
+  function emitRoomChange(state) {
+    if (!state.announceOnSeed || state.announced || !state.seeded) return;
+    state.announced = true;
+    const total = state.occupants.size;
+    Promise.resolve(
+      onRoomChange?.({
+        targetCid: state.targetCid,
+        targetName: state.targetName,
+        previousRoomId: state.previousRoomId,
+        roomId: state.roomId,
+        roomName: state.roomName,
+        total,
+        people: [...state.occupants.values()],
+      })
+    ).catch((error) => {
+      log.warn(
+        `[detective] alerta de troca de sala falhou: ${error?.message || error}`
+      );
+    });
+  }
+
   async function tick(state) {
     if (
       stopped ||
@@ -234,12 +267,7 @@ export function createRoomWatcherManager({
       const { people } = await readRoster(state);
       if (stopped || watchers.get(state.targetCid) !== state) return;
 
-      const current = new Map();
-      for (const person of people) {
-        const personCid = cidOf(person?.cid);
-        if (!personCid || personCid === botCid()) continue;
-        current.set(personCid, person);
-      }
+      const current = buildOccupantMap(people);
 
       // Sem o alvo no roster nao da para afirmar que alguem entrou "na sala
       // do alvo"; espera uma leitura boa em vez de gerar falso positivo.
@@ -247,23 +275,32 @@ export function createRoomWatcherManager({
 
       if (!state.seeded) {
         state.seeded = true;
-        state.occupants = new Set(current.keys());
+        state.occupants = current;
         state.alone = current.size <= 1;
         log.info(
           `[detective] Room watcher semeado: ${state.targetCid} em ${state.roomId} (${current.size} ocupante(s))`
         );
+        emitRoomChange(state);
         return;
       }
 
-      const novos = [...current.values()].filter(
+      const previous = state.occupants;
+      const entraram = [...current.values()].filter(
         (person) =>
-          person.cid !== state.targetCid && !state.occupants.has(person.cid)
+          person.cid !== state.targetCid && !previous.has(person.cid)
+      );
+      const sairam = [...previous.values()].filter(
+        (person) =>
+          person.cid !== state.targetCid && !current.has(person.cid)
       );
 
-      state.occupants = new Set(current.keys());
+      // Atualiza a base SEMPRE, mesmo sem mudanca. O proximo ciclo compara
+      // contra esta foto; sem isso o mesmo ocupante alertaria de novo.
+      state.occupants = current;
       state.alone = current.size <= 1;
+      const total = current.size;
 
-      for (const person of novos) {
+      for (const person of entraram) {
         if (stopped || watchers.get(state.targetCid) !== state) return;
         const now = Date.now();
         if (
@@ -274,16 +311,43 @@ export function createRoomWatcherManager({
         }
         state.alertedAt.set(person.cid, now);
         try {
-          await onNewOccupant?.({
+          await onOccupantJoin?.({
             targetCid: state.targetCid,
             targetName: state.targetName,
             roomId: state.roomId,
             roomName: state.roomName,
             person,
+            total,
           });
         } catch (error) {
           log.warn(
-            `[detective] alerta de ocupante falhou: ${error?.message || error}`
+            `[detective] alerta de entrada do ocupante falhou: ${error?.message || error}`
+          );
+        }
+      }
+
+      for (const person of sairam) {
+        if (stopped || watchers.get(state.targetCid) !== state) return;
+        const now = Date.now();
+        if (
+          now - (state.leftAt.get(person.cid) || 0) <
+          OCCUPANT_ALERT_COOLDOWN_MS
+        ) {
+          continue;
+        }
+        state.leftAt.set(person.cid, now);
+        try {
+          await onOccupantLeave?.({
+            targetCid: state.targetCid,
+            targetName: state.targetName,
+            roomId: state.roomId,
+            roomName: state.roomName,
+            person,
+            total,
+          });
+        } catch (error) {
+          log.warn(
+            `[detective] alerta de saida do ocupante falhou: ${error?.message || error}`
           );
         }
       }
@@ -296,7 +360,16 @@ export function createRoomWatcherManager({
     }
   }
 
-  function start(targetCid, roomId, { targetName = "", roomName = "" } = {}) {
+  function start(
+    targetCid,
+    roomId,
+    {
+      targetName = "",
+      roomName = "",
+      seed = null,
+      announce = false,
+    } = {}
+  ) {
     if (stopped) return false;
     const cid = clean(targetCid);
     const room = clean(roomId);
@@ -304,6 +377,7 @@ export function createRoomWatcherManager({
 
     const current = watchers.get(cid);
     if (current?.roomId === room) return true;
+    const previousRoomId = current?.roomId || "";
     if (current) stop(cid, "room_changed");
 
     const state = {
@@ -311,9 +385,13 @@ export function createRoomWatcherManager({
       roomId: room,
       targetName: clean(targetName),
       roomName: clean(roomName) || room,
-      occupants: new Set(),
+      previousRoomId,
+      occupants: new Map(),
       alertedAt: new Map(),
+      leftAt: new Map(),
       seeded: false,
+      announced: false,
+      announceOnSeed: Boolean(announce),
       alone: false,
       ticking: false,
       blockedLoggedAt: 0,
@@ -322,6 +400,19 @@ export function createRoomWatcherManager({
       timer: null,
     };
     watchers.set(cid, state);
+
+    if (Array.isArray(seed) && seed.length) {
+      state.occupants = buildOccupantMap(seed);
+      if (state.occupants.has(cid)) {
+        state.seeded = true;
+        state.alone = state.occupants.size <= 1;
+        log.info(
+          `[detective] Room watcher semeado: ${cid} em ${room} (${state.occupants.size} ocupante(s), seed)`
+        );
+        emitRoomChange(state);
+      }
+    }
+
     state.timer = setInterval(() => {
       void tick(state);
     }, interval);

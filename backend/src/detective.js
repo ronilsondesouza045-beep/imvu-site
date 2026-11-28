@@ -324,35 +324,76 @@ export function initDetective({
     return `🚨 ALERTA: ${nome} entrou em uma sala privada sozinho.`;
   }
 
-  async function notifyWatcherJoin({ targetCid, roomId, person } = {}) {
+  async function sendToWatchedOwnerRooms(targetCid, text) {
+    if (stopped || !text) return;
+    const rows = selectByCid?.all(String(targetCid || "")) || [];
+    if (!rows.length) return;
+    const eligible = rows.filter((row) =>
+      guardianBot.isConnected?.(String(row.sala_do_dono))
+    );
+    if (!eligible.length) return;
+    const rooms = [
+      ...new Set(eligible.map((row) => String(row.sala_do_dono))),
+    ];
+    for (const ownerRoom of rooms) {
+      await guardianBot.sendToRoom(ownerRoom, text);
+    }
+  }
+
+  async function notifyWatcherJoin({
+    targetCid,
+    person,
+    total = 0,
+  } = {}) {
     try {
-      if (stopped || !person?.cid) return;
-      const rows = selectByCid?.all(String(targetCid || "")) || [];
-      if (!rows.length) return;
-
-      const eligible = rows.filter((row) =>
-        guardianBot.isConnected?.(String(row.sala_do_dono))
-      );
-      if (!eligible.length) return;
-
+      if (!person?.cid) return;
       const nome =
         person.displayName ||
         person.username ||
         `cid ${person.cid}`;
       const url = perfilUrl(person);
-      const text = `🚨 ALERTA: A pessoa ${nome} acabou de entrar na sala privada onde o alvo está!${
+      const text = `🚨 ALERTA: A pessoa ${nome} entrou na sala privada. (Total: ${total} pessoas)${
         url ? `\nLink do perfil: ${url}` : ""
       }`;
-
-      const rooms = [
-        ...new Set(eligible.map((row) => String(row.sala_do_dono))),
-      ];
-      for (const ownerRoom of rooms) {
-        await guardianBot.sendToRoom(ownerRoom, text);
-      }
+      await sendToWatchedOwnerRooms(targetCid, text);
     } catch (error) {
       log.warn(
-        `[detective] alerta do room watcher falhou: ${error?.message || error}`
+        `[detective] alerta de entrada do watcher falhou: ${error?.message || error}`
+      );
+    }
+  }
+
+  async function notifyWatcherLeave({
+    targetCid,
+    person,
+    total = 0,
+  } = {}) {
+    try {
+      if (!person?.cid) return;
+      const nome =
+        person.displayName ||
+        person.username ||
+        `cid ${person.cid}`;
+      const text = `🚪 SAÍDA: A pessoa ${nome} saiu da sala privada. (Total: ${total} pessoas)`;
+      await sendToWatchedOwnerRooms(targetCid, text);
+    } catch (error) {
+      log.warn(
+        `[detective] alerta de saída do watcher falhou: ${error?.message || error}`
+      );
+    }
+  }
+
+  async function notifyWatcherRoomChange({
+    targetCid,
+    roomId,
+    total = 0,
+  } = {}) {
+    try {
+      const text = `🚨 O alvo mudou de sala. Ele está no privado ${roomId}. (Total: ${total} pessoas)`;
+      await sendToWatchedOwnerRooms(targetCid, text);
+    } catch (error) {
+      log.warn(
+        `[detective] alerta de troca de sala falhou: ${error?.message || error}`
       );
     }
   }
@@ -361,7 +402,9 @@ export function initDetective({
     tracker,
     guardianBot,
     log,
-    onNewOccupant: notifyWatcherJoin,
+    onOccupantJoin: notifyWatcherJoin,
+    onOccupantLeave: notifyWatcherLeave,
+    onRoomChange: notifyWatcherRoomChange,
   });
 
   async function localizarAlvo(profile) {
@@ -448,6 +491,8 @@ export function initDetective({
       roomWatcher?.start(targetCid, room.roomId, {
         targetName: alvo,
         roomName: room.name,
+        seed: occupants,
+        announce: false,
       });
     } else if (targetCid) {
       // A sala atual veio de cache/relacao e o tracker ainda vai publicar o
@@ -496,8 +541,6 @@ export function initDetective({
       room = await enriquecerSala(room, id);
       if (!isPrivateDetectiveRoom(room)) return;
 
-      if (!claimAlert(profile.cid, id)) return;
-
       // 3–5s: se entrou acompanhado, o roster do IMVU precisa registrar
       // o segundo participante antes da leitura.
       await sleep(ROSTER_WAIT_MS);
@@ -513,17 +556,11 @@ export function initDetective({
         profile.username ||
         targetRows[0]?.nick_alvo ||
         `cid ${profile.cid}`;
-      const alerta = montarAlertaPrivado({
-        alvo: nome,
-        room,
-        occupants: participants,
-        targetCid: profile.cid,
-      });
-      if (!alerta) return;
-      await guardianBot.sendToRoom(id, alerta);
       roomWatcher?.start(profile.cid, id, {
         targetName: nome,
         roomName: room.name,
+        seed: participants,
+        announce: true,
       });
     } catch (error) {
       log.warn(`[detective] participante falhou: ${error?.message || error}`);
@@ -623,7 +660,6 @@ export function initDetective({
         roomWatcher?.stop(targetCid, "no_owner_online");
         return;
       }
-      if (!claimAlert(targetCid, roomId)) return;
 
       const targetName =
         track.profile?.displayName ||
@@ -656,22 +692,11 @@ export function initDetective({
         ];
       }
 
-      const alerta = montarAlertaPrivado({
-        alvo: targetName,
-        room: targetRoom,
-        occupants,
-        targetCid,
-      });
-      if (!alerta) return;
-
-      const rooms = [...new Set(eligible.map((row) => String(row.sala_do_dono)))];
-      for (const ownerRoom of rooms) {
-        await guardianBot.sendToRoom(ownerRoom, alerta);
-      }
-
       roomWatcher?.start(targetCid, roomId, {
         targetName,
         roomName: targetRoom.name,
+        seed: occupants,
+        announce: true,
       });
     } catch (error) {
       log.warn(`[detective] notify falhou: ${error?.message || error}`);

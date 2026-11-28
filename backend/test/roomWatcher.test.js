@@ -39,11 +39,13 @@ test("room watcher detecta novo ocupante e para no stop", async () => {
     occupantList: () => [],
   };
 
-  const events = [];
+  const joined = [];
+  const left = [];
   const manager = createRoomWatcherManager({
     tracker,
     log: { info() {}, warn() {} },
-    onNewOccupant: (event) => events.push(event),
+    onOccupantJoin: (event) => joined.push(event),
+    onOccupantLeave: (event) => left.push(event),
     intervalMs: 25,
     fetchSnapshot: async () => null,
   });
@@ -56,19 +58,66 @@ test("room watcher detecta novo ocupante e para no stop", async () => {
     true
   );
   await wait(80);
-  assert.equal(events.length, 0, "alvo sozinho não deve alertar");
+  assert.equal(joined.length, 0, "alvo sozinho não deve alertar");
 
   roster = [TARGET, FRIEND];
   await wait(100);
-  assert.equal(events.length, 1);
-  assert.equal(events[0].targetCid, "444");
-  assert.equal(events[0].roomId, "444-1");
-  assert.equal(events[0].person.username, "amigo");
+  assert.equal(joined.length, 1);
+  assert.equal(joined[0].targetCid, "444");
+  assert.equal(joined[0].roomId, "444-1");
+  assert.equal(joined[0].person.username, "amigo");
+  assert.equal(joined[0].total, 2);
+
+  roster = [TARGET];
+  await wait(100);
+  assert.equal(left.length, 1);
+  assert.equal(left[0].person.username, "amigo");
+  assert.equal(left[0].total, 1);
 
   manager.stop("444");
   roster = [TARGET, FRIEND, OTHER];
   await wait(80);
-  assert.equal(events.length, 1, "stop deve encerrar o intervalo");
+  assert.equal(joined.length, 1, "stop deve encerrar o intervalo");
+  manager.stopAll();
+});
+
+test("room watcher anuncia troca de sala e reseta o roster anterior", async () => {
+  const track = makeTrack();
+  const tracker = {
+    tracks: new Map([["444", track]]),
+    api: { roster: async () => [TARGET, FRIEND], lastStatus: 200 },
+    occupantList: () => [TARGET, FRIEND],
+  };
+  const changes = [];
+  const manager = createRoomWatcherManager({
+    tracker,
+    log: { info() {}, warn() {} },
+    onRoomChange: (event) => changes.push(event),
+    intervalMs: 25,
+    fetchSnapshot: async () => null,
+  });
+
+  manager.start("444", "444-1", {
+    targetName: "Alvo",
+    seed: [TARGET],
+    announce: true,
+  });
+  assert.equal(changes.length, 1);
+  assert.equal(changes[0].roomId, "444-1");
+  assert.equal(changes[0].total, 1);
+
+  track.room = { roomId: "777-7", name: "Outra" };
+  track.rooms.set("777-7", { occupants: new Map() });
+  manager.start("444", "777-7", {
+    targetName: "Alvo",
+    seed: [TARGET, FRIEND],
+    announce: true,
+  });
+  assert.equal(changes.length, 2);
+  assert.equal(changes[1].previousRoomId, "444-1");
+  assert.equal(changes[1].roomId, "777-7");
+  assert.equal(changes[1].total, 2);
+  assert.equal(manager.stats().active, 1);
   manager.stopAll();
 });
 
@@ -88,7 +137,7 @@ test("room watcher usa cache do IMQ quando API responde 403", async () => {
   const manager = createRoomWatcherManager({
     tracker,
     log: { info() {}, warn: (...args) => warnings.push(args.join(" ")) },
-    onNewOccupant: (event) => events.push(event),
+    onOccupantJoin: (event) => events.push(event),
     intervalMs: 25,
     fetchSnapshot: async () => null,
   });
@@ -119,7 +168,7 @@ test("room watcher loga bloqueio quando não existe roster e para ao mudar de sa
   const manager = createRoomWatcherManager({
     tracker,
     log: { info() {}, warn: (...args) => warnings.push(args.join(" ")) },
-    onNewOccupant: () => {},
+    onOccupantJoin: () => {},
     intervalMs: 25,
     fetchSnapshot: async () => null,
   });

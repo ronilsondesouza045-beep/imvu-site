@@ -77,22 +77,26 @@ test("Detetive avisa quando um acompanhante entra depois do alvo", async () => {
     });
 
     await detective.notifyRoomChange(track, null);
+    await wait(150);
     assert.equal(
-      sent.some((item) => item.text.includes("entrou em uma sala privada sozinho")),
+      sent.some((item) =>
+        item.text.includes(
+          "O alvo mudou de sala. Ele está no privado 111-1. (Total: 1 pessoas)"
+        )
+      ),
       true
     );
     assert.equal(detective.stats().roomWatchers.active, 1);
 
     // O alvo já entrou sozinho e o watcher já foi semeado. Agora o
     // acompanhante entra e deve aparecer no próximo tick.
-    await wait(150);
     roster = [target, friend];
     await wait(300);
 
     assert.equal(
       sent.some((item) =>
         item.text.includes(
-          "A pessoa Amigo acabou de entrar na sala privada onde o alvo está!"
+          "A pessoa Amigo entrou na sala privada. (Total: 2 pessoas)"
         )
       ),
       true
@@ -100,6 +104,17 @@ test("Detetive avisa quando um acompanhante entra depois do alvo", async () => {
     assert.equal(
       sent.some((item) =>
         item.text.includes("https://www.imvu.com/next/u/amigo/")
+      ),
+      true
+    );
+
+    roster = [target];
+    await wait(300);
+    assert.equal(
+      sent.some((item) =>
+        item.text.includes(
+          "SAÍDA: A pessoa Amigo saiu da sala privada. (Total: 1 pessoas)"
+        )
       ),
       true
     );
