@@ -98,11 +98,19 @@ export function classifyRoomType(cid, roomId, privacy, meta = null) {
   const rid = String(roomId || "");
   const targetCid = String(cid || "");
   const normalizedPrivacy = String(privacy || "").toLowerCase();
+  const hintType = String(meta?.room_type || meta?.roomType || meta?.type || "").toLowerCase();
+  const hintName = String(meta?.name || meta?.roomName || "").trim();
 
   if (rid.endsWith("-1")) return ROOM_TYPE.MY_ROOM;
+  // My Room de contas novas pode ter outro sufixo; o nome/room_type manda.
+  if (
+    /^my\s*room$/i.test(hintName) ||
+    /^(my_room|myroom|home|personal_room)$/i.test(hintType)
+  ) {
+    return ROOM_TYPE.MY_ROOM;
+  }
   if (targetCid && rid === targetCid) return ROOM_TYPE.AP;
 
-  const hintType = String(meta?.room_type || meta?.roomType || meta?.type || "").toLowerCase();
   if (hintType === "ap" || hintType === "avatar_page" || hintType === "avatar-page") {
     return ROOM_TYPE.AP;
   }

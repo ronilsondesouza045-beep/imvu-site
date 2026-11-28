@@ -528,6 +528,28 @@ class GuardianBot {
   }
 
   /**
+   * Participantes vivos da sala do bot, via observador IMQ do ChatSession.
+   * Usado pelo Detetive quando o alvo esta na mesma sala do Guardiao.
+   */
+  getRoomParticipants(roomId) {
+    if (!this.session || this.session.closed) return [];
+    if (String(this.roomId || "") !== String(roomId || "")) return [];
+    const participants = this.session.participants;
+    if (!participants || typeof participants.entries !== "function") return [];
+
+    const list = [];
+    for (const [cid, participant] of participants.entries()) {
+      const user = participant?.user;
+      list.push({
+        cid: String(cid || ""),
+        username: String(user?.username || ""),
+        displayName: String(user?.displayName || ""),
+      });
+    }
+    return list;
+  }
+
+  /**
    * Envia apenas se o bot estiver exatamente na sala informada.
    * Usado pelo Modo Detetive para nunca vazar alerta para outra sala.
    */

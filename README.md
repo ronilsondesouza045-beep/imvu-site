@@ -338,6 +338,8 @@ A aba **🛡️ Ferramentas para Sala** tem duas seções separadas: **Ativar Gu
   `🕵️ Maria está na sala The Penthouse (My Room).`
   `👥 sozinho(a) · total 1 pessoa.`
   `🔗 https://www.imvu.com/next/chat/room-...`
+- **Participantes ao vivo (IMQ):** quando o alvo está na mesma sala do Guardião, o relatório usa os participantes do `ChatSession` (observador IMQ), não o roster REST — que em My Room/privada costuma vir 403/vazio. É assim que “com quem/sozinho” reflete a sala de verdade.
+- **Tipo da sala:** My Room é reconhecido por `-1`, nome “My Room” ou `room_type` `my_room`; sala privada de terceiro continua **Privada**; clube público aparece **Pública**.
 - **A cada mudança de sala**, o bot envia o relatório atualizado e depois a fofoca dramática do Gemini. Se o Gemini falhar ou estourar a cota, a fofoca usa um fallback.
 - Tudo é enviado **apenas** para a sala do dono (`guardianBot.sendToRoom`). Se o bot não estiver nessa sala, não envia.
 

@@ -181,6 +181,43 @@ export function initDetective({
     ).trim();
   }
 
+  function participantesAoVivo(roomId) {
+    try {
+      const list = guardianBot.getRoomParticipants?.(roomId) || [];
+      return Array.isArray(list) ? list : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function mesclarOcupantes(base, live) {
+    const map = new Map();
+    for (const person of [...(base || []), ...(live || [])]) {
+      const cid = String(person?.cid || "");
+      if (!cid) continue;
+      const existing = map.get(cid) || {};
+      map.set(cid, {
+        cid,
+        username: person.username || existing.username || "",
+        displayName: person.displayName || existing.displayName || "",
+      });
+    }
+    return [...map.values()];
+  }
+
+  async function enriquecerSala(roomLike, roomId) {
+    if (!roomLike?.roomId) return roomLike;
+    try {
+      const hint = { name: String(roomLike.name || "").trim() };
+      const info = await tracker.api
+        ?.roomInfo?.(roomLike.roomId, hint)
+        .catch(() => null);
+      return info ? { ...roomLike, ...info, roomId: roomLike.roomId } : roomLike;
+    } catch {
+      return roomLike;
+    }
+  }
+
   function montarRelato({ alvo, room, occupants, targetCid }) {
     const nome = String(alvo || "O alvo").trim() || "O alvo";
     if (!room?.roomId) {
@@ -218,8 +255,15 @@ export function initDetective({
         ? "com outras pessoas (ocupantes não visíveis)"
         : "sozinho(a)";
 
+    const roomName = String(room.name || room.roomId);
+    const linhaSala =
+      tipo === "My Room"
+        ? `🕵️ ${nome} está no My Room${
+            roomName && !/^my\s*room$/i.test(roomName) ? ` (${roomName})` : ""
+          }.`
+        : `🕵️ ${nome} está na sala ${roomName} (${tipo}).`;
     const linhas = [
-      `🕵️ ${nome} está na sala ${room.name || room.roomId} (${tipo}).`,
+      linhaSala,
       `👥 ${situacao} · total ${total} pessoa${total === 1 ? "" : "s"}.`,
     ];
     const link = room.webLink || room.directLink || "";
@@ -231,6 +275,23 @@ export function initDetective({
     const cid = String(profile?.cid || "");
     if (!/^\d+$/.test(cid)) return { room: null, occupants: [] };
 
+    // 1) O alvo esta na mesma sala do Guardiao: usa o observador IMQ vivo,
+    // que ve os participantes mesmo quando o roster REST vem 403.
+    const liveRoomId = String(guardianBot.roomId || "");
+    if (liveRoomId) {
+      const live = participantesAoVivo(liveRoomId);
+      if (live.some((person) => String(person.cid) === cid)) {
+        let room = {
+          roomId: liveRoomId,
+          name: guardianBot.roomName || liveRoomId,
+          privacy: "private",
+        };
+        room = await enriquecerSala(room, liveRoomId);
+        return { room, occupants: live };
+      }
+    }
+
+    // 2) Alvo em outra sala: tracker/relation + roomInfo + roster.
     const track = tracker.tracks?.get?.(cid);
     let room = track?.room || null;
     let occupants =
@@ -252,6 +313,12 @@ export function initDetective({
         occupants =
           (await tracker.api?.roster?.(room.roomId, 0).catch(() => [])) || [];
       }
+    }
+
+    if (room?.roomId) {
+      room = await enriquecerSala(room, room.roomId);
+      const live = participantesAoVivo(room.roomId);
+      occupants = mesclarOcupantes(occupants, live);
     }
 
     if (room && !occupants.some((person) => String(person?.cid) === cid)) {
@@ -362,9 +429,9 @@ export function initDetective({
         if (oldest) lastAlertAt.delete(oldest);
       }
 
-      const targetRoom = track.room;
+      let targetRoom = track.room;
       const roomId = String(targetRoom.roomId);
-      const roomName = String(targetRoom.name || roomId);
+      let roomName = String(targetRoom.name || roomId);
       const targetName =
         track.profile?.displayName || track.profile?.username || track.nick || `cid ${targetCid}`;
 
@@ -382,6 +449,15 @@ export function initDetective({
       if (!occupants.length) {
         occupants = (await tracker.api?.roster?.(roomId, 0).catch(() => [])) || [];
       }
+
+      const live = participantesAoVivo(roomId);
+      occupants = mesclarOcupantes(occupants, live);
+
+      if (String(roomId) === String(guardianBot.roomId) && guardianBot.roomName) {
+        targetRoom = { ...targetRoom, name: targetRoom.name || guardianBot.roomName };
+      }
+      targetRoom = await enriquecerSala(targetRoom, roomId);
+      roomName = String(targetRoom.name || roomId);
 
       const botCid = String(guardianBot.botCid?.() || "");
       const others = occupants
@@ -401,6 +477,8 @@ export function initDetective({
         targetRoom
       );
       const tipo = ROOM_TYPE_LABEL[tipoKey] || "Sala";
+      const privadaFofoca =
+        tipo === "My Room" || tipo === "Privada" || targetRoom.privacy === "private";
       const relato = montarRelato({
         alvo: targetName,
         room: targetRoom,
@@ -411,7 +489,7 @@ export function initDetective({
       const fofoca = await gerarFofoca({
         alvo: targetName,
         sala: roomName,
-        privada: targetRoom.privacy === "private",
+        privada: privadaFofoca,
         ocupantes: others,
         tipo,
       });
