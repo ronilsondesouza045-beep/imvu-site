@@ -1598,15 +1598,23 @@ export class RadarTracker {
         .extractLook(track.nick, { currentOnly: true })
         .catch(() => null);
       const current = look?.avatars?.find((avatar) => avatar.current) || look?.avatars?.[0];
-      if (!current?.image_url) {
+      // Perfis com outfit privado nao expoem "avatars", mas ainda tem o
+      // render do avatar: salva mesmo sem a lista de itens.
+      const imageUrl = current?.image_url || look?.avatar_image || "";
+      if (!imageUrl) {
         track.lookHistoryDay = "";
         return;
       }
-      const saved = saveLookHistory(track.cid, current.image_url, current.items || []);
+      const saved = saveLookHistory(track.cid, imageUrl, current?.items || []);
       if (saved) {
         this.log.info(
-          `[look] historico capturado: ${track.nick} (${current.item_count} itens, ${current.total_credits} creditos)`
+          `[look] historico capturado: ${track.nick} (${current?.item_count || 0} itens, ${
+            current?.total_credits || 0
+          } creditos)`
         );
+      } else {
+        // Banco indisponivel ou falha momentanea: libera nova tentativa.
+        track.lookHistoryDay = "";
       }
     })()
       .catch(() => {})

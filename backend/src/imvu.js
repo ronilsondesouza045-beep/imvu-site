@@ -854,11 +854,14 @@ export class ImvuApi {
       }
     }
 
-    // Fallback: sem nada no scraping, usa os looks capturados pelo tracker.
+    // Historico capturado pelo tracker: complementa a galeria mesmo quando o
+    // scraping ou os outfits salvos ja retornaram imagens. Antes so entrava
+    // como fallback quando o scraping vinha vazio.
     let historyUsed = false;
     let historyCount = 0;
-    if (!currentOnly && !scrapedImages.length) {
+    if (!currentOnly) {
       for (const row of historyRows) {
+        if (knownImages.has(row.image_url)) continue;
         const avatar = {
           id: `history-${row.id}`,
           name: `Look de ${formatHistoryDate(row.data_captura)}`,
@@ -875,6 +878,7 @@ export class ImvuApi {
         const signature = avatarSignature(avatar);
         if (knownSignatures.has(signature)) continue;
         avatars.push(avatar);
+        knownImages.add(row.image_url);
         knownSignatures.add(signature);
         historyUsed = true;
         historyCount += 1;
@@ -900,7 +904,9 @@ export class ImvuApi {
       history_count: historyCount,
     };
     this.lookCache.set(cacheKey, { at: now(), result });
-    this.lookCache.set(cid, { at: now(), result });
+    // O tracker consulta currentOnly para salvar o historico; esse resultado
+    // incompleto nao pode envenenar o cache de quem consulta o cid completo.
+    if (!currentOnly) this.lookCache.set(cid, { at: now(), result });
     if (this.lookCache.size > 200) {
       const oldest = this.lookCache.keys().next().value;
       if (oldest) this.lookCache.delete(oldest);

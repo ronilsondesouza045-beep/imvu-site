@@ -2156,8 +2156,18 @@
       Array.isArray(data.avatars) && data.avatars.length ? data.avatars : [fallbackAvatar];
 
     els.lookResult?.classList.remove("hidden");
-    const showPrivacyNote = Boolean(data.history_used) || Number(data.scraped_count) > 0;
-    els.lookPrivacyNote?.classList.toggle("hidden", !showPrivacyNote);
+    const outfitsStatus = Number(data.outfits_status) || 0;
+    const outfitsBlocked = outfitsStatus === 401 || outfitsStatus === 403;
+    const showPrivacyNote =
+      Boolean(data.history_used) || Number(data.scraped_count) > 0 || outfitsBlocked;
+    if (els.lookPrivacyNote) {
+      els.lookPrivacyNote.classList.toggle("hidden", !showPrivacyNote);
+      if (showPrivacyNote) {
+        els.lookPrivacyNote.textContent = outfitsBlocked
+          ? "⚠️ O dono desativou a visibilidade dos outfits salvos (privacidade do IMVU). Exibindo o look atual e os looks capturados publicamente."
+          : "⚠️ Looks salvos podem estar incompletos devido à privacidade do IMVU. Mostrando looks capturados publicamente.";
+      }
+    }
 
     if (avatars.length === 1) {
       els.lookGallery?.classList.add("hidden");
