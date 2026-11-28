@@ -259,7 +259,7 @@ class GuardianBot {
       );
       this.pushEvent("connect", `🛡️ Guardiao entrou na sala ${this.roomName}`);
       await this.sendChat(
-        "🛡️ Guardião ativo! Seja bem-vindo(a) à sala. Pode conversar comigo."
+        "🛡️ Guardião ativo! Pode perguntar qualquer coisa — tô aqui pra conversar."
       );
       return this.status();
     } catch (error) {
@@ -401,7 +401,9 @@ class GuardianBot {
         this.welcomeCount += 1;
         this.lastWelcomeAt = Date.now();
         this.pushEvent("welcome", `👋 ${name} entrou na sala`);
-        return this.sendChat(`👋 Bem-vindo(a) à sala, ${name}! Fique à vontade.`);
+        return this.sendChat(
+          `👋 Bem-vindo(a), ${name}! Pode perguntar qualquer coisa — tô aqui pra conversar.`
+        );
       })
       .catch(() => {});
   }
@@ -576,7 +578,9 @@ class GuardianBot {
     if (sameAsTracker) {
       warnings.push(
         process.env.BOT_ALLOW_SAME_ACCOUNT
-          ? "O bot compartilha a conta do rastreador; os dois usam a mesma conta IMVU."
+          ? `O bot usa a mesma conta do rastreador (${
+              credentials.username || "mesma conta"
+            }); assim ele nao consegue dar boas-vindas a voce nem parecer outra pessoa no chat. Use uma conta IMVU separada em BOT_USERNAME/BOT_PASSWORD.`
           : "A conta do bot e a mesma do rastreador. Use uma conta separada."
       );
     }

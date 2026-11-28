@@ -281,18 +281,19 @@ Abaixo de 640px o site muda para um layout compacto: hero curto, cards de alvo/s
 
 ### Guardião de Sala (bot de companhia)
 
-A aba **🛡️ Ferramentas para Sala** substituiu o antigo módulo de música. O Guardião usa `@imvu/client` para logar, entrar na sala, escutar o chat e responder com a **API do Google Gemini**. O cérebro fica em `backend/src/aiEngine.js`: ele envia a mensagem com o system prompt da persona do Guardião e recebe uma resposta curta (até 2 frases). A chave é configurada em `GEMINI_API_KEY`; sem ela, o bot entra na sala mas não conversa (o painel mostra o aviso).
+A aba **🛡️ Ferramentas para Sala** substituiu o antigo módulo de música. O Guardião usa `@imvu/client` para logar, entrar na sala, escutar o chat e responder com a **API do Google Gemini**. O cérebro fica em `backend/src/aiEngine.js`: ele envia a mensagem com o system prompt do Guardião e recebe uma resposta curta (até 3 frases). Quando a pergunta pede informação atual (notícias, data, jogo, cotação), ele tenta uma busca web best-effort (Google News RSS/Bing) antes de responder. A chave é configurada em `GEMINI_API_KEY`; sem ela, o bot entra na sala mas não conversa (o painel mostra o aviso).
 
 **O que ele faz:**
 
-- Dá boas-vindas a cada pessoa que entra: `👋 Bem-vindo(a) à sala, [Nick]! Fique à vontade.`
-- Responde no chat público usando o Gemini (system prompt de amigo, máximo 2 frases).
-- **Anti-flood:** no máximo uma resposta a cada **5 s por pessoa** (`GUARDIAN_COOLDOWN_MS`) e uma fila global com intervalo mínimo de **1500 ms** entre mensagens (`BOT_SEND_INTERVAL_MS`).
+- Dá boas-vindas a cada pessoa que entra: `👋 Bem-vindo(a), [Nick]! Pode perguntar qualquer coisa — tô aqui pra conversar.`
+- Responde a **qualquer assunto** no chat: conhecimento geral, tecnologia, matemática, conselhos, piadas, histórias e atualidades. Não fica preso a assuntos da sala.
+- Usa busca web best-effort (Google News RSS/Bing) para notícias e informações atuais; se o provedor bloquear, avisa que não tem informação em tempo real.
+- **Anti-flood:** no máximo uma resposta a cada **5 s por pessoa** (`GUARDIAN_COOLDOWN_MS`), uma fila global com intervalo mínimo de **1500 ms** entre mensagens (`BOT_SEND_INTERVAL_MS`) e um intervalo global de **4,5 s** entre chamadas ao Gemini para não estourar a cota free.
 - Mantém a presença com o keepalive de 45 s do IMQ e **reentra automaticamente** se cair (com backoff), enquanto a assinatura da sala estiver ativa.
 - Persiste a sala ativa no SQLite (`guardiao_estado`) e **retoma sozinho após restart/deploy** do backend, desde que a assinatura continue válida.
 - **Assinatura/VIP:** a ativação cria ou renova um registro em SQLite (`backend/data/radar.db`, tabela `assinaturas_guardiao`) por `GUARDIAN_TRIAL_HOURS` (padrão 720 h). Um watchdog verifica a cada 60 s; se a assinatura expirar, o bot sai da sala.
 
-**Conta:** recomendado usar uma conta separada do rastreador. Para reutilizar a conta do rastreador, defina `BOT_ALLOW_SAME_ACCOUNT=1` e use as mesmas `BOT_USERNAME`/`BOT_PASSWORD`. A conta precisa ser registrada/antiga: contas Guest novas podem ser recusadas no join com `CHAT_PARTICIPANT-011`.
+**Conta:** recomendado usar uma conta separada do rastreador. Para reutilizar a conta do rastreador, defina `BOT_ALLOW_SAME_ACCOUNT=1` e use as mesmas `BOT_USERNAME`/`BOT_PASSWORD`. **Com a mesma conta, o bot não consegue dar boas-vindas a você**: ele ignora o próprio join e as mensagens aparecem no seu avatar. Para ver o welcome automático, use uma conta IMVU separada para o bot (`BOT_USERNAME`/`BOT_PASSWORD`) e mantenha a sua em `IMVU_USER`/`IMVU_PASS`. A conta do bot precisa ser registrada/antiga: contas Guest novas podem ser recusadas no join com `CHAT_PARTICIPANT-011`.
 
 **Como usar:**
 
