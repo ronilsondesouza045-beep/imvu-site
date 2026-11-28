@@ -48,7 +48,7 @@ imvu-site/
 │  │  ├─ imvu.js         # REST do IMVU (login, resolve, sala, roster, avatar)
 │  │  ├─ imq.js          # IMQ (connect, subscribe, unsubscribe, presença)
 │  │  ├─ tracker.js      # rastreador de presença
-│  │  ├─ aiEngine.js     # IA local do Guardião (regex + respostas)
+│  │  ├─ aiEngine.js     # IA do Guardião via Google Gemini
 │  │  ├─ subscriptions.js# assinatura do Guardião no SQLite
 │  │  └─ guardianBot.js  # bot de companhia (@imvu/client)
 │  ├─ package.json
@@ -139,6 +139,9 @@ BOT_ALLOW_SAME_ACCOUNT=0
 BOT_SEND_INTERVAL_MS=1500
 GUARDIAN_COOLDOWN_MS=5000
 GUARDIAN_TRIAL_HOURS=720
+# IA do Guardião (Google AI Studio)
+GEMINI_API_KEY=sua_chave_gemini
+GEMINI_MODEL=gemini-1.5-flash
 ```
 
 | Variável | Para que serve |
@@ -149,6 +152,8 @@ GUARDIAN_TRIAL_HOURS=720
 | `BOT_SEND_INTERVAL_MS` | intervalo mínimo entre mensagens do bot (padrão 1500 ms) |
 | `GUARDIAN_COOLDOWN_MS` | intervalo mínimo entre respostas para a mesma pessoa (padrão 5000 ms) |
 | `GUARDIAN_TRIAL_HOURS` | duração da ativação/renovação da assinatura da sala (padrão 720 h) |
+| `GEMINI_API_KEY` | chave do Google AI Studio usada pelo cérebro do Guardião |
+| `GEMINI_MODEL` | modelo Gemini (padrão `gemini-1.5-flash`; há fallback para 2.0/2.5 se o modelo não existir) |
 | `CORS_ORIGIN` | `*` ou lista de origens separadas por vírgula |
 | `MAX_WATCHERS` | limite de navegadores vigiando ao mesmo tempo |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | chaves Web Push (gere com `npx web-push generate-vapid-keys --json`) |
@@ -277,12 +282,12 @@ Abaixo de 640px o site muda para um layout compacto: hero curto, cards de alvo/s
 
 ### Guardião de Sala (bot de companhia)
 
-A aba **🛡️ Ferramentas para Sala** substituiu o antigo módulo de música. O Guardião usa `@imvu/client` para logar, entrar na sala, escutar o chat e responder. A "IA" é local: `backend/src/aiEngine.js` classifica cada mensagem por regex (saudação, sentimento, despedida e fallback) e escolhe uma resposta pré-definida. Não há API paga, YouTube, FFmpeg ou stream de áudio.
+A aba **🛡️ Ferramentas para Sala** substituiu o antigo módulo de música. O Guardião usa `@imvu/client` para logar, entrar na sala, escutar o chat e responder com a **API do Google Gemini**. O cérebro fica em `backend/src/aiEngine.js`: ele envia a mensagem com o system prompt da persona do Guardião e recebe uma resposta curta (até 2 frases). A chave é configurada em `GEMINI_API_KEY`; sem ela, o bot entra na sala mas não conversa (o painel mostra o aviso).
 
 **O que ele faz:**
 
 - Dá boas-vindas a cada pessoa que entra: `👋 Bem-vindo(a) à sala, [Nick]! Fique à vontade.`
-- Responde no chat público usando a IA local.
+- Responde no chat público usando o Gemini (system prompt de amigo, máximo 2 frases).
 - **Anti-flood:** no máximo uma resposta a cada **5 s por pessoa** (`GUARDIAN_COOLDOWN_MS`) e uma fila global com intervalo mínimo de **1500 ms** entre mensagens (`BOT_SEND_INTERVAL_MS`).
 - Mantém a presença com o keepalive de 45 s do IMQ e **reentra automaticamente** se cair (com backoff), enquanto a assinatura da sala estiver ativa.
 - Persiste a sala ativa no SQLite (`guardiao_estado`) e **retoma sozinho após restart/deploy** do backend, desde que a assinatura continue válida.
@@ -297,11 +302,13 @@ A aba **🛡️ Ferramentas para Sala** substituiu o antigo módulo de música. 
 3. Entre na sala com sua conta e mande um **"Oi"**. O Guardião deve responder em até 5 s.
 4. Para parar, clique em **Desligar Guardião** (ou chame `POST /api/bot/leave`).
 
+**Privacidade do status:** ao ativar, o navegador salva a sala em `localStorage` com a chave `guarding_room_id`. O painel **Status do Guardião** só aparece nesse navegador e só consulta aquela sala. Em outro computador ou aba anônima, o painel fica oculto e apenas o formulário de ativação aparece.
+
 **Endpoints:**
 
 | Método | Rota | Função |
 |---|---|---|
-| `GET` | `/api/bot/status` | estado do Guardião, sala, boas-vindas, respostas, assinatura e erros |
+| `GET` | `/api/bot/status?roomId=391509865-1` | status com escopo da sala; sem `roomId` não expõe sala/contadores |
 | `POST` | `/api/bot/join` | body `{ "roomId": "391509865-1", "modo": "guardiao" }`; loga e entra na sala |
 | `POST` | `/api/bot/leave` | sai da sala e faz logout do bot |
 | `GET` / `POST` | `/api/bot/keepalive` | renova a presença no chat e serve de ping para o Render |

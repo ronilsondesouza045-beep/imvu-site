@@ -1,6 +1,13 @@
 import "dotenv/config";
 import { Client } from "@imvu/client";
-import { gerarResposta, podeResponder, registrarResposta, COOLDOWN_MS } from "./aiEngine.js";
+import {
+  gerarResposta,
+  podeResponder,
+  registrarResposta,
+  COOLDOWN_MS,
+  isGeminiConfigured,
+  geminiModelName,
+} from "./aiEngine.js";
 import {
   ensureSubscription,
   getSubscription,
@@ -12,7 +19,7 @@ import {
 
 /**
  * Guardião de Sala: bot de companhia que fica online na sala do usuário,
- * dá boas-vindas a quem entra e responde no chat com a IA local.
+ * dá boas-vindas a quem entra e responde no chat com a IA do Google Gemini.
  *
  * Usa a mesma biblioteca oficial do antigo DJ (@imvu/client), que já
  * mantém presença via keepalive de 45s e reconecta o IMQ sozinha. Aqui
@@ -153,7 +160,12 @@ class GuardianBot {
   }
 
   attachSession(session) {
-    session.on("message", (message) => this.onMessage(message));
+    session.on("message", (message) => {
+      this.onMessage(message).catch((error) => {
+        this.lastError = error?.message || String(error);
+        console.warn(`[guardian] IA falhou: ${this.lastError}`);
+      });
+    });
     session.on("join", (participant) => this.onJoin(participant));
     session.on("close", (event) => this.onSessionClose(session, event));
     session.on("error", (error) => {
@@ -394,7 +406,7 @@ class GuardianBot {
       .catch(() => {});
   }
 
-  onMessage(message) {
+  async onMessage(message) {
     if (!this.armed || !this.connected) return;
     if (!message || message.whisper || message.action) return;
 
@@ -412,10 +424,15 @@ class GuardianBot {
       return;
     }
 
-    const resposta = gerarResposta(text);
-    if (!resposta) return;
-
+    // Reserva o cool-down antes da chamada da IA para duas mensagens
+    // seguidas da mesma pessoa não gerarem duas requisições concorrentes.
     registrarResposta(userId);
+
+    const resposta = await gerarResposta(text);
+    if (!resposta) return;
+    if (!this.armed || !this.connected || !this.session || this.session.closed) return;
+    if (!isSubscriptionActive(this.roomId)) return;
+
     this.replyCount += 1;
     this.lastReplyAt = Date.now();
     this.pushEvent("reply", `💬 Respondeu: ${resposta}`);
@@ -581,12 +598,52 @@ class GuardianBot {
       lastWelcomeAt: this.lastWelcomeAt,
       lastReplyAt: this.lastReplyAt,
       cooldownMs: COOLDOWN_MS,
+      aiConfigured: isGeminiConfigured(),
+      aiModel: geminiModelName(),
       sendIntervalMs: MIN_SEND_INTERVAL_MS,
       pendingMessages: this.pendingSends,
       subscription,
       events: this.events.slice(0, 8),
       warning: warnings.join(" "),
       lastError: this.lastError,
+    };
+  }
+
+  /**
+   * Status com escopo de sala. Só devolve os detalhes reais (nome, contadores,
+   * eventos) quando o bot está conectado exatamente à sala consultada. Para
+   * qualquer outra sala, devolve uma visão genérica sem vazar a sala atual.
+   */
+  statusForRoom(roomId) {
+    const id = String(roomId || "");
+    if (!ROOM_ID.test(id)) return null;
+
+    const full = this.status();
+    if (full.connected && full.roomId === id) return full;
+
+    return {
+      configured: full.configured,
+      loggedIn: full.loggedIn,
+      joining: full.joining,
+      connected: false,
+      armed: false,
+      mode: full.mode,
+      roomId: id,
+      roomName: `Sala ${id}`,
+      joinedAt: 0,
+      welcomeCount: 0,
+      replyCount: 0,
+      lastWelcomeAt: 0,
+      lastReplyAt: 0,
+      cooldownMs: full.cooldownMs,
+      aiConfigured: full.aiConfigured,
+      aiModel: full.aiModel,
+      sendIntervalMs: full.sendIntervalMs,
+      pendingMessages: 0,
+      subscription: getSubscription(id),
+      events: [],
+      warning: full.warning,
+      lastError: "",
     };
   }
 }

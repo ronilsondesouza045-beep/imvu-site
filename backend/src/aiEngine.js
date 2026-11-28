@@ -1,104 +1,169 @@
+import "dotenv/config";
+import { GoogleGenerativeAI } from "@google/generative-ai";
+
 /**
- * Cérebro local do Guardião de Sala.
+ * Cérebro do Guardião de Sala via Google Gemini.
  *
- * Sem APIs pagas e sem dependências externas: a "IA" é um classificador
- * por regex com respostas pré-definidas e escolha aleatória. O objetivo é
- * simular humanidade no chat do IMVU (saudação, sentimento, despedida e
- * fallback) mantendo o bot previsível e barato.
+ * O modelo recebe um system prompt fixo (persona do Guardião) e a mensagem
+ * do visitante. A resposta é curta e sem markdown, pronta para o chat do IMVU.
+ * O anti-flood de 5 s por pessoa continua aqui, independente da IA.
  */
 
-const INTENTS = [
-  {
-    name: "saudacao",
-    patterns: [
-      /\boi+\b/,
-      /\bola\b/,
-      /\bbom dia\b/,
-      /\bboa tarde\b/,
-      /\bboa noite\b/,
-      /\bopa\b/,
-      /\beai\b/,
-      /\be ai\b/,
-    ],
-    responses: [
-      "Oi! Tudo bem por aqui e com você?",
-      "Boa tarde! Como posso te ajudar hoje?",
-      "Olá! Que bom te ver na sala.",
-      "Oi! Cheguei para animar a sala. Como você está?",
-    ],
-  },
-  {
-    name: "sentimento",
-    patterns: [
-      /\btudo bem\b/,
-      /\bcomo vai\b/,
-      /\bcomo voce esta\b/,
-      /\bcomo vc esta\b/,
-      /\bcomo voce ta\b/,
-      /\bcomo vc ta\b/,
-      /\bcomo ta\b/,
-    ],
-    responses: [
-      "Estou ótimo, obrigado por perguntar! E você?",
-      "Tudo em paz! Como foi seu dia?",
-      "Estou bem e feliz por ter companhia na sala. E com você?",
-    ],
-  },
-  {
-    name: "despedida",
-    patterns: [/\btchau\b/, /\bate mais\b/, /\bate logo\b/, /\bfalou\b/, /\badeus\b/],
-    responses: [
-      "Até mais! Volte sempre.",
-      "Foi um prazer conversar com você. Tchau!",
-      "Falou! Espero te ver por aqui de novo.",
-    ],
-  },
+const SYSTEM_PROMPT =
+  "Você é o Guardião, um bot de companhia em uma sala do IMVU. Seu objetivo é conversar de forma natural, amigável, humana e curta (máximo 2 frases). Dê boas-vindas a novos visitantes. Nunca diga que é uma inteligência artificial, aja como um amigo.";
+
+const DEFAULT_MODEL = "gemini-1.5-flash";
+const REQUEST_TIMEOUT_MS = Math.max(
+  5_000,
+  Number(process.env.GEMINI_TIMEOUT_MS) || 15_000
+);
+
+const apiKey = String(process.env.GEMINI_API_KEY || "").trim();
+const configuredModel = String(process.env.GEMINI_MODEL || "").trim();
+const MODEL_CANDIDATES = [
+  ...new Set(
+    [
+      configuredModel || DEFAULT_MODEL,
+      "gemini-2.0-flash",
+      "gemini-2.5-flash",
+    ].filter(Boolean)
+  ),
 ];
 
-const FALLBACK_RESPONSES = [
-  "Interessante! Me conta mais sobre isso.",
-  "Não tenho certeza se entendi, mas adoro conversar.",
-  "Legal! E o que mais você me diz?",
-  "Gostei disso! Continue me contando.",
-];
+const isPlaceholderKey =
+  !apiKey || /^cole_sua_chave_aqui$/i.test(apiKey) || /^sua_chave/i.test(apiKey);
 
-const ACCENT_MARKS = /[\u0300-\u036f]/g;
+let client = null;
+const models = new Map();
+let activeModelIndex = 0;
+let warnedMissingKey = false;
 
-/** Minúsculas, sem acento e com espaços normalizados, para o regex casar fácil. */
-export function normalizarTexto(value) {
-  return String(value ?? "")
-    .normalize("NFD")
-    .replace(ACCENT_MARKS, "")
-    .toLowerCase()
-    .replace(/\s+/g, " ")
-    .trim();
+export function isGeminiConfigured() {
+  return !isPlaceholderKey;
 }
 
-function escolher(list) {
-  return list[Math.floor(Math.random() * list.length)];
+export function geminiModelName() {
+  return MODEL_CANDIDATES[activeModelIndex] || DEFAULT_MODEL;
 }
 
-/** Nome da intenção detectada (útil para logs/testes). */
-export function detectarIntencao(textoUsuario) {
-  const texto = normalizarTexto(textoUsuario);
-  if (!texto) return "fallback";
-  for (const intent of INTENTS) {
-    if (intent.patterns.some((pattern) => pattern.test(texto))) return intent.name;
+function getClient() {
+  if (!client) client = new GoogleGenerativeAI(apiKey);
+  return client;
+}
+
+function getModel(index) {
+  const name = MODEL_CANDIDATES[index];
+  if (!name) return null;
+  if (!models.has(name)) {
+    models.set(
+      name,
+      getClient().getGenerativeModel({
+        model: name,
+        systemInstruction: SYSTEM_PROMPT,
+        generationConfig: {
+          temperature: 0.9,
+          topP: 0.95,
+          maxOutputTokens: 200,
+        },
+      })
+    );
   }
-  return "fallback";
+  return models.get(name);
+}
+
+function withTimeout(promise, ms) {
+  let timer = null;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`Gemini timeout (${ms}ms)`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+function sanitizeReply(value) {
+  let text = String(value || "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^guardi[aã]o:\s*/i, "")
+    .replace(/^["'“”]+|["'“”]+$/g, "")
+    .trim();
+
+  if (!text) return "";
+
+  const sentences = text.match(/[^.!?]+[.!?]+(?:["')\]]+)?/g);
+  if (sentences && sentences.length > 2) {
+    text = sentences.slice(0, 2).join(" ").trim();
+  }
+
+  if (text.length > 280) {
+    const cut = text.slice(0, 280);
+    const lastStop = Math.max(
+      cut.lastIndexOf(". "),
+      cut.lastIndexOf("! "),
+      cut.lastIndexOf("? ")
+    );
+    text = lastStop > 60 ? cut.slice(0, lastStop + 1).trim() : cut.trim();
+  }
+
+  return text;
 }
 
 /**
- * Gera a resposta do Guardião para uma mensagem.
- * Retorna string vazia apenas quando não há texto utilizável.
+ * Gera a resposta do Guardião usando o Gemini.
+ * Retorna string vazia se a chave não estiver configurada ou a resposta vier vazia.
+ * Lança erro em falha de API para o chamador registrar no status.
  */
-export function gerarResposta(textoUsuario) {
-  const texto = normalizarTexto(textoUsuario);
+export async function gerarResposta(textoUsuario) {
+  const texto = String(textoUsuario ?? "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 500);
   if (!texto) return "";
-  const intent = INTENTS.find((candidate) =>
-    candidate.patterns.some((pattern) => pattern.test(texto))
+
+  if (!isGeminiConfigured()) {
+    if (!warnedMissingKey) {
+      console.warn(
+        "[ai] GEMINI_API_KEY ausente ou ainda com o placeholder; o Guardiao nao vai responder ate configurar."
+      );
+      warnedMissingKey = true;
+    }
+    return "";
+  }
+
+  let lastError = null;
+
+  for (let index = activeModelIndex; index < MODEL_CANDIDATES.length; index += 1) {
+    const model = getModel(index);
+    if (!model) continue;
+    try {
+      const result = await withTimeout(
+        model.generateContent(texto),
+        REQUEST_TIMEOUT_MS
+      );
+      const reply = sanitizeReply(result?.response?.text?.() || "");
+      if (!reply) return "";
+      activeModelIndex = index;
+      return reply;
+    } catch (error) {
+      lastError = error;
+      const message = error?.message || String(error);
+      const modelMissing =
+        /\b404\b|not found|does not exist|not supported|unsupported/i.test(message);
+      if (modelMissing && index + 1 < MODEL_CANDIDATES.length) {
+        console.warn(
+          `[ai] modelo ${MODEL_CANDIDATES[index]} indisponivel; tentando ${MODEL_CANDIDATES[index + 1]}`
+        );
+        continue;
+      }
+      console.warn(`[ai] Gemini falhou (${MODEL_CANDIDATES[index]}): ${message}`);
+      break;
+    }
+  }
+
+  throw new Error(
+    `Gemini indisponivel: ${lastError?.message || "erro desconhecido"}`
   );
-  return escolher(intent ? intent.responses : FALLBACK_RESPONSES);
 }
 
 const COOLDOWN_MS = Math.max(

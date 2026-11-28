@@ -16,9 +16,11 @@
     tabRadar: $("#tabRadar"),
     tabGuardian: $("#tabGuardian"),
     tabLook: $("#tabLook"),
+    toolsGrid: $("#guardianToolsGrid"),
     form: $("#guardianForm"),
     roomInput: $("#guardianRoomInput"),
     joinBtn: $("#guardianJoinBtn"),
+    statusCard: $("#guardianStatusCard"),
     status: $("#guardianStatus"),
     statusText: $("#guardianStatusText"),
     empty: $("#guardianEmpty"),
@@ -39,6 +41,36 @@
   let pollTimer = null;
   let joining = false;
   let lastStatus = null;
+
+  const GUARD_ROOM_KEY = "guarding_room_id";
+  const ROOM_ID = /^\d+-\d+$/;
+
+  function readGuardRoom() {
+    try {
+      const value = String(localStorage.getItem(GUARD_ROOM_KEY) || "").trim();
+      if (ROOM_ID.test(value)) return value;
+      if (value) localStorage.removeItem(GUARD_ROOM_KEY);
+      return "";
+    } catch {
+      return "";
+    }
+  }
+
+  function saveGuardRoom(roomId) {
+    try {
+      localStorage.setItem(GUARD_ROOM_KEY, roomId);
+    } catch {
+      /* modo privado */
+    }
+  }
+
+  function showStatusCard(show) {
+    if (els.toolsGrid) {
+      els.toolsGrid.classList.toggle("guardian-grid-solo", !show);
+    }
+    if (!els.statusCard) return;
+    els.statusCard.classList.toggle("hidden", !show);
+  }
 
   function guardianToast(title, detail = "", kind = "info") {
     if (!els.toasts) return;
@@ -154,6 +186,12 @@
   function renderStatus(status) {
     if (!status) return;
     lastStatus = status;
+    showStatusCard(true);
+
+    const aiWarning =
+      status.aiConfigured === false
+        ? "IA do Gemini não configurada: adicione GEMINI_API_KEY no backend/.env e reinicie o backend."
+        : "";
 
     if (status.configured === false) {
       setStatus("error", "Bot não configurado");
@@ -161,7 +199,11 @@
         "Bot não configurado",
         "Preencha BOT_USERNAME (ou BOT_EMAIL) e BOT_PASSWORD no backend/.env e reinicie o servidor."
       );
-      showError("Configure as credenciais do bot no backend. O rastreador não é afetado.");
+      showError(
+        `Configure as credenciais do bot no backend. O rastreador não é afetado.${
+          aiWarning ? ` ${aiWarning}` : ""
+        }`
+      );
       if (els.joinBtn) els.joinBtn.disabled = false;
       return;
     }
@@ -179,25 +221,41 @@
       els.content?.classList.remove("hidden");
       els.disconnectBtn?.classList.remove("hidden");
       renderDetails(status);
-      showError(status.lastError || status.warning || "");
+      showError(status.lastError || status.warning || aiWarning || "");
       return;
     }
 
+    // Sala salva no navegador, mas bot fora dela: mostra os dados daquela sala
+    // (sem revelar a sala atual, quando for outra).
     setStatus("idle", "Desconectado");
-    showEmpty(
-      "Guardião fora da sala",
-      "Informe o ID da sua sala para ativar o Guardião 24h."
-    );
+    els.empty?.classList.add("hidden");
+    els.content?.classList.remove("hidden");
     els.disconnectBtn?.classList.add("hidden");
-    showError(status.lastError || status.warning || "");
+    renderDetails(status);
+    showError(status.lastError || status.warning || aiWarning || "");
   }
 
   async function fetchStatus({ silent = false } = {}) {
+    const roomId = readGuardRoom();
+    if (!roomId) {
+      lastStatus = null;
+      showStatusCard(false);
+      return null;
+    }
+
+    showStatusCard(true);
     try {
-      const response = await fetch(`${HTTP_BASE}/api/bot/status`, { cache: "no-store" });
+      const response = await fetch(
+        `${HTTP_BASE}/api/bot/status?roomId=${encodeURIComponent(roomId)}`,
+        { cache: "no-store" }
+      );
       const json = await response.json().catch(() => null);
-      if (!response.ok || !json?.status) {
+      if (!response.ok || !json?.ok) {
         throw new Error(json?.error || `HTTP ${response.status}`);
+      }
+      if (json.visible !== true || !json.status) {
+        showStatusCard(false);
+        return null;
       }
       renderStatus(json.status);
       return json.status;
@@ -223,6 +281,9 @@
       return;
     }
 
+    saveGuardRoom(roomId);
+    showStatusCard(true);
+
     joining = true;
     if (els.joinBtn) {
       els.joinBtn.disabled = true;
@@ -231,12 +292,6 @@
     showError("");
     setStatus("loading", "Conectando...");
     showEmpty("Entrando na sala...", "O Guardião está logando e abrindo o chat via IMQ.");
-
-    try {
-      localStorage.setItem("radar:guardianRoom", roomId);
-    } catch {
-      /* modo privado */
-    }
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 90_000);
@@ -294,6 +349,7 @@
       if (!response.ok || !json?.ok) throw new Error(json?.error || "Falha ao desconectar.");
       renderStatus(json.status);
       guardianToast("Guardião desligado", "O bot saiu da sala.", "info");
+      await fetchStatus({ silent: true });
     } catch (error) {
       const message = error?.message || String(error);
       setStatus("error", "Falha ao desconectar");
@@ -337,11 +393,12 @@
   els.form?.addEventListener("submit", activateGuardian);
   els.disconnectBtn?.addEventListener("click", deactivateGuardian);
 
-  try {
-    const saved = localStorage.getItem("radar:guardianRoom");
-    if (saved && els.roomInput && !els.roomInput.value) els.roomInput.value = saved;
-  } catch {
-    /* modo privado */
+  const savedRoom = readGuardRoom();
+  if (savedRoom) {
+    if (els.roomInput && !els.roomInput.value) els.roomInput.value = savedRoom;
+    showStatusCard(true);
+  } else {
+    showStatusCard(false);
   }
 
   const initialView = String(params.get("view") || "").toLowerCase();

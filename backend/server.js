@@ -73,11 +73,18 @@ app.get("/health", (_req, res) => {
   });
 });
 
-app.get("/api/status", (req, res) => {
+app.get("/api/status", (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
+  const status = guardianBot.status();
   res.json({
     ok: true,
-    bot: guardianBot.status(),
+    bot: {
+      configured: status.configured,
+      loggedIn: status.loggedIn,
+      connected: status.connected,
+      mode: status.mode,
+      aiConfigured: status.aiConfigured,
+    },
   });
 });
 
@@ -177,19 +184,36 @@ const keepaliveHandler = async (_req, res) => {
   try {
     const status = await guardianBot.keepalive();
     res.setHeader("Cache-Control", "no-store");
-    res.json({ ok: true, status });
+    res.json({
+      ok: true,
+      status: {
+        connected: status.connected,
+        mode: status.mode,
+        aiConfigured: status.aiConfigured,
+      },
+    });
   } catch (error) {
     res.status(502).json({
       ok: false,
       error: error?.message || "Falha no keepalive do Guardiao.",
-      status: guardianBot.status(),
     });
   }
 };
 
-app.get("/api/bot/status", (_req, res) => {
+app.get("/api/bot/status", (req, res) => {
   res.setHeader("Cache-Control", "no-store");
-  res.json({ ok: true, status: guardianBot.status() });
+  const roomId = String(req.query.roomId || "").trim();
+  if (!roomId) {
+    // Sem sala informada, não expõe sala atual, contadores ou assinatura.
+    res.json({ ok: true, visible: false, status: null });
+    return;
+  }
+  if (!/^\d+-\d+$/.test(roomId)) {
+    res.status(400).json({ ok: false, error: "roomId invalido. Use o formato 123456-1." });
+    return;
+  }
+  const status = guardianBot.statusForRoom(roomId);
+  res.json({ ok: true, visible: Boolean(status), status });
 });
 
 app.post("/api/bot/join", async (req, res) => {

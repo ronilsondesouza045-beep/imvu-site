@@ -13,6 +13,7 @@
     "node": ">=20"
   },
   "dependencies": {
+    "@google/generative-ai": "^0.24.1",
     "@imvu/client": "^0.1.0",
     "@imvu/imq": "^0.1.0",
     "axios": "^1.21.1",
