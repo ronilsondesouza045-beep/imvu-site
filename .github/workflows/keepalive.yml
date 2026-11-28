@@ -11,5 +11,5 @@ jobs:
     steps:
       - name: Ping Render backend
         run: |
-          curl -fsS --max-time 30 https://imvu-radar-backend.onrender.com/health
-          curl -fsS --max-time 30 https://imvu-radar-backend.onrender.com/api/bot/keepalive
+          curl -fsS --max-time 30 https://imvu-site-backend.onrender.com/health
+          curl -fsS --max-time 30 https://imvu-site-backend.onrender.com/api/bot/keepalive

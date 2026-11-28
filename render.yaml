@@ -1,6 +1,6 @@
 ﻿services:
   - type: web
-    name: imvu-radar-backend
+    name: imvu-site-backend
     runtime: node
     plan: free
     rootDir: backend

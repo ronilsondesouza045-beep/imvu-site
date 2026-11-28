@@ -5,10 +5,9 @@ Versão web do **IMVU Radar**: qualquer pessoa digita um nick e vê, em tempo re
 ## Online agora
 
 - **Site:** https://ronilsondesouza045-beep.github.io/imvu-site/
-- **Backend:** https://imvu-radar-backend.onrender.com
-- **Health:** https://imvu-radar-backend.onrender.com/health
-- **Repo:** https://github.com/ronilsondesouza045-beep/imvu-site
-- **Painel Render:** https://dashboard.render.com/web/srv-dbp5ob0n74is73cuq7jg
+- **Backend:** https://imvu-site-backend.onrender.com
+- **Health:** https://imvu-site-backend.onrender.com/health
+- **Painel Render:** https://dashboard.render.com/web/srv-dc5fij61egvs73bp36r0
 
 O Render faz auto-deploy do backend a cada push na `main`. O frontend é publicado no GitHub Pages pelo workflow `.github/workflows/pages.yml` sempre que algo em `frontend/` muda. Para atualizar o site:
 

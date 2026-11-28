@@ -5,5 +5,5 @@
 // publica do backend abaixo, sem barra no final.
 //
 // Exemplo:
-// window.RADAR_BACKEND = "https://imvu-radar-backend.onrender.com";
-window.RADAR_BACKEND = "https://imvu-radar-backend.onrender.com";
+// window.RADAR_BACKEND = "https://imvu-site-backend.onrender.com";
+window.RADAR_BACKEND = "https://imvu-site-backend.onrender.com";
