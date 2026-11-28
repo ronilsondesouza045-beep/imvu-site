@@ -73,6 +73,7 @@ class GuardianBot {
     this.pendingSends = 0;
     this.username = "";
     this.botDisplayName = "";
+    this.onParticipantEvent = null;
     this.rejoinTimer = null;
     this.rejoinAttempts = 0;
     this.watchdog = null;
@@ -203,6 +204,8 @@ class GuardianBot {
       });
     });
     session.on("join", (participant) => this.onJoin(participant));
+    session.on("leave", (event) => this.onParticipantLeave(event));
+    session.on("seat", (event) => this.onParticipantSeat(event));
     session.on("close", (event) => this.onSessionClose(session, event));
     session.on("error", (error) => {
       this.lastError = error?.message || String(error);
@@ -427,6 +430,8 @@ class GuardianBot {
     const userId = String(participant?.userId || "");
     if (!userId || userId === this.botCid()) return;
 
+    this.emitParticipantEvent("join", participant);
+
     const now = Date.now();
     const last = this.welcomed.get(userId) || 0;
     if (now - last < WELCOME_COOLDOWN_MS) return;
@@ -449,6 +454,56 @@ class GuardianBot {
         );
       })
       .catch(() => {});
+  }
+
+  profileFromParticipant(participant) {
+    const user = participant?.user;
+    const cid = String(participant?.userId || "");
+    const username = String(user?.username || "");
+    const displayName = String(user?.displayName || username || "");
+    const avatar = String(
+      user?.avatarImage ||
+        participant?.lookImage ||
+        participant?.renderedImage ||
+        participant?.lookThumbnail ||
+        ""
+    );
+    const portrait = String(user?.avatarPortraitImage || "");
+    const profileUrl = username
+      ? `https://www.imvu.com/next/u/${encodeURIComponent(username)}/`
+      : cid
+        ? `https://www.imvu.com/next/u/${encodeURIComponent(cid)}/`
+        : "";
+    return { cid, username, displayName, avatar, portrait, profileUrl };
+  }
+
+  emitParticipantEvent(type, participant, extra = {}) {
+    const profile = this.profileFromParticipant(participant);
+    if (!profile.cid || profile.cid === this.botCid()) return;
+    if (typeof this.onParticipantEvent !== "function") return;
+    try {
+      this.onParticipantEvent(type, profile, extra);
+    } catch (error) {
+      console.warn(
+        `[guardian] onParticipantEvent falhou: ${error?.message || error}`
+      );
+    }
+  }
+
+  onParticipantLeave(event) {
+    const userId = String(event?.userId || "");
+    if (!userId || userId === this.botCid()) return;
+    const participant = event?.participant || this.session?.participant?.(userId);
+    this.emitParticipantEvent("leave", participant || { userId });
+  }
+
+  onParticipantSeat(event) {
+    const userId = String(event?.userId || "");
+    if (!userId || userId === this.botCid()) return;
+    const participant = this.session?.participant?.(userId);
+    this.emitParticipantEvent("seat", participant || { userId }, {
+      seatNumber: Number(event?.seatNumber) || 0,
+    });
   }
 
   async onMessage(message) {
@@ -539,12 +594,9 @@ class GuardianBot {
 
     const list = [];
     for (const [cid, participant] of participants.entries()) {
-      const user = participant?.user;
-      list.push({
-        cid: String(cid || ""),
-        username: String(user?.username || ""),
-        displayName: String(user?.displayName || ""),
-      });
+      const profile = this.profileFromParticipant(participant);
+      if (!profile.cid) profile.cid = String(cid || "");
+      if (profile.cid) list.push(profile);
     }
     return list;
   }

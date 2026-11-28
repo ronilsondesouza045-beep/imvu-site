@@ -82,6 +82,11 @@ const selectByCid = db?.prepare(`
   FROM detetives_ativos
   WHERE cid_alvo = ? AND ativo = 1
 `);
+const selectByRoom = db?.prepare(`
+  SELECT id, dono_id, sala_do_dono, nick_alvo, cid_alvo
+  FROM detetives_ativos
+  WHERE sala_do_dono = ? AND ativo = 1
+`);
 const selectByIdDono = db?.prepare(`
   SELECT id, dono_id, sala_do_dono, nick_alvo, cid_alvo
   FROM detetives_ativos
@@ -113,6 +118,7 @@ export function initDetective({
   const watchers = new Map(); // nickLower -> cliente fake do tracker
   const watchInFlight = new Map();
   const lastAlertAt = new Map();
+  const lastParticipantAt = new Map();
   let stopped = false;
   let restoreTimer = null;
 
@@ -347,6 +353,93 @@ export function initDetective({
     });
   }
 
+  /**
+   * Eventos do ChatSession do Guardiao (IMQ): alguem entrou, saiu ou mudou
+   * de assento na sala do dono. Atualiza o relatorio e mostra o perfil.
+   */
+  async function notifyParticipant(type, profile, extra = {}) {
+    try {
+      if (!profile?.cid) return;
+      if (String(profile.cid) === String(guardianBot.botCid?.() || "")) return;
+      if (!["join", "leave", "seat"].includes(type)) return;
+
+      const roomId = String(guardianBot.roomId || "");
+      if (!roomId || !guardianBot.connected) return;
+
+      const rows = selectByRoom?.all(roomId) || [];
+      if (!rows.length) return;
+
+      const participants = participantesAoVivo(roomId);
+      const targetRows = rows.filter((row) =>
+        participants.some((person) => String(person.cid) === String(row.cid_alvo))
+      );
+      if (!targetRows.length) return;
+
+      const wait = type === "seat" ? 15_000 : 3_000;
+      const cooldownKey = `${type}:${roomId}:${profile.cid}`;
+      const now = Date.now();
+      if (now - (lastParticipantAt.get(cooldownKey) || 0) < wait) return;
+      lastParticipantAt.set(cooldownKey, now);
+      if (lastParticipantAt.size > 500) {
+        const oldest = lastParticipantAt.keys().next().value;
+        if (oldest) lastParticipantAt.delete(oldest);
+      }
+
+      const nome =
+        profile.displayName || profile.username || `cid ${profile.cid}`;
+      let eventLine;
+      if (type === "join") eventLine = `🚨 ${nome} entrou na sala!`;
+      else if (type === "leave") eventLine = `👋 ${nome} saiu da sala.`;
+      else
+        eventLine = `👀 ${nome} se moveu na sala${
+          extra.seatNumber ? ` (assento ${extra.seatNumber})` : ""
+        }.`;
+
+      const perfilLinha = profile.profileUrl
+        ? `👤 Perfil de ${nome}: ${profile.profileUrl}`
+        : `👤 ${nome}`;
+
+      let room = {
+        roomId,
+        name: guardianBot.roomName || roomId,
+        privacy: "private",
+      };
+      room = await enriquecerSala(room, roomId);
+
+      const reports = targetRows.map((row) => {
+        const liveTarget = participants.find(
+          (person) => String(person.cid) === String(row.cid_alvo)
+        );
+        const alvo =
+          liveTarget?.displayName ||
+          liveTarget?.username ||
+          row.nick_alvo ||
+          `cid ${row.cid_alvo}`;
+        return montarRelato({
+          alvo,
+          room,
+          occupants: participants,
+          targetCid: row.cid_alvo,
+        });
+      });
+
+      const text = [
+        eventLine,
+        type === "seat" ? "" : perfilLinha,
+        ...[...new Set(reports)],
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+
+      const rooms = [...new Set(targetRows.map((row) => String(row.sala_do_dono)))];
+      for (const ownerRoom of rooms) {
+        await guardianBot.sendToRoom(ownerRoom, text);
+      }
+    } catch (error) {
+      log.warn(`[detective] participante falhou: ${error?.message || error}`);
+    }
+  }
+
   async function ativar({ donoId, salaDoDono, nickAlvo, cidAlvo } = {}) {
     const id = String(donoId || "").trim();
     const sala = String(salaDoDono || "").trim();
@@ -548,6 +641,12 @@ export function initDetective({
     if (!stopped) void restore();
   }, 6_000);
   restoreTimer.unref?.();
+
+  guardianBot.onParticipantEvent = (type, profile, extra) => {
+    void notifyParticipant(type, profile, extra).catch((error) =>
+      log.warn(`[detective] onParticipantEvent falhou: ${error?.message || error}`)
+    );
+  };
 
   return { ativar, listar, desativar, relatarAlvo, notifyRoomChange, restore, stop, stats };
 }
