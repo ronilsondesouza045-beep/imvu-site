@@ -449,9 +449,15 @@ class GuardianBot {
       this.lastError = error?.message || String(error);
 
       const apiCode = String(error?.apiCode || error?.response?.error || "");
+      const message = String(error?.message || "");
       if (apiCode === "CHAT_PARTICIPANT-011") {
         this.lastError =
           "O IMVU recusou a entrada (CHAT_PARTICIPANT-011). Use uma conta registrada (nao Guest) e uma sala que permita o bot.";
+        throw new Error(this.lastError);
+      }
+      if (/not eligible to view/i.test(message)) {
+        this.lastError =
+          "O IMVU recusou a entrada: a conta do bot (Guest) nao tem a idade/verificacao exigida por essa sala. Use uma conta registrada e verificada ou libere a sala para a conta do bot.";
         throw new Error(this.lastError);
       }
       throw error;
@@ -1108,8 +1114,9 @@ class GuardianBot {
       configured: this.credentials().configured,
       loggedIn: Boolean(this.client?.authenticated),
       joining:
-        this.joiningRooms.has(id) ||
-        Boolean(state?.joining || state?.rejoining || botRoom?.session?.closed),
+        !connected &&
+        (this.joiningRooms.has(id) ||
+          Boolean(state?.joining || state?.rejoining || botRoom?.session?.closed)),
       connected,
       armed: Boolean(state?.armed),
       mode: "guardiao",
