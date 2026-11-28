@@ -250,7 +250,7 @@ app.post("/api/bot/join", async (req, res) => {
     const status = await guardianBot.join(roomId, { modo });
     res.json({ ok: true, status });
   } catch (error) {
-    const status = guardianBot.status();
+    const status = guardianBot.statusForRoom(roomId) || guardianBot.status();
     const code = status.configured ? 502 : 503;
     res.status(code).json({
       ok: false,
@@ -261,6 +261,15 @@ app.post("/api/bot/join", async (req, res) => {
 });
 
 app.post("/api/bot/leave", async (req, res) => {
+  const roomId = String(req.body?.roomId || "").trim();
+  if (!/^\d+-\d+$/.test(roomId)) {
+    res.status(400).json({
+      ok: false,
+      error: "roomId obrigatorio no formato 123456-1.",
+    });
+    return;
+  }
+
   const ip = String(req.ip || req.socket.remoteAddress || "unknown");
   if (!allowBotAction(`leave:${ip}`, 2_500)) {
     res.status(429).json({ ok: false, error: "Aguarde um instante para desconectar." });
@@ -268,13 +277,13 @@ app.post("/api/bot/leave", async (req, res) => {
   }
 
   try {
-    const status = await guardianBot.leave({ logout: true });
+    const status = await guardianBot.leave({ roomId, logout: true });
     res.json({ ok: true, status });
   } catch (error) {
     res.status(502).json({
       ok: false,
       error: error?.message || "Falha ao desconectar o Guardiao.",
-      status: guardianBot.status(),
+      status: guardianBot.statusForRoom(roomId) || guardianBot.status(),
     });
   }
 });
@@ -320,7 +329,7 @@ app.post("/api/detetive/ativar", async (req, res) => {
     return;
   }
 
-  if (!guardianBot.connected || String(guardianBot.roomId) !== salaDoDono) {
+  if (!guardianBot.isConnected(salaDoDono)) {
     res.status(409).json({
       ok: false,
       error: "Ative o Guardiao nessa sala primeiro.",

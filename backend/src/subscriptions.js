@@ -40,6 +40,11 @@ try {
       armed INTEGER NOT NULL DEFAULT 1,
       updated_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS guardioes_estado (
+      room_id TEXT PRIMARY KEY,
+      armed INTEGER NOT NULL DEFAULT 1,
+      updated_at TEXT NOT NULL
+    );
   `);
   console.log(`[guardian] assinaturas sqlite prontas em ${dbPath}`);
 } catch (error) {
@@ -64,22 +69,42 @@ const renewStmt = db?.prepare(`
   WHERE room_id = @room_id
 `);
 
-const selectStateStmt = db?.prepare(`
+const listStateStmt = db?.prepare(`
   SELECT room_id, armed, updated_at
-  FROM guardiao_estado
-  WHERE id = 1
+  FROM guardioes_estado
+  WHERE armed = 1
+  ORDER BY updated_at ASC
 `);
 
 const setStateStmt = db?.prepare(`
-  INSERT INTO guardiao_estado (id, room_id, armed, updated_at)
-  VALUES (1, @room_id, 1, @updated_at)
-  ON CONFLICT(id) DO UPDATE SET
-    room_id = excluded.room_id,
+  INSERT INTO guardioes_estado (room_id, armed, updated_at)
+  VALUES (@room_id, 1, @updated_at)
+  ON CONFLICT(room_id) DO UPDATE SET
     armed = 1,
     updated_at = excluded.updated_at
 `);
 
-const clearStateStmt = db?.prepare("DELETE FROM guardiao_estado WHERE id = 1");
+const clearOneStateStmt = db?.prepare(
+  "DELETE FROM guardioes_estado WHERE room_id = ?"
+);
+
+const clearAllStateStmt = db?.prepare("DELETE FROM guardioes_estado");
+
+// Migra a linha única da versão anterior para o estado por sala.
+try {
+  const legacy = db
+    ?.prepare("SELECT room_id, armed, updated_at FROM guardiao_estado WHERE id = 1")
+    .get();
+  if (legacy?.room_id && ROOM_ID.test(String(legacy.room_id)) && setStateStmt) {
+    setStateStmt.run({
+      room_id: String(legacy.room_id),
+      updated_at: legacy.updated_at || new Date().toISOString(),
+    });
+    db.prepare("DELETE FROM guardiao_estado WHERE id = 1").run();
+  }
+} catch (error) {
+  console.warn(`[guardian] migracao de estado falhou: ${error?.message || error}`);
+}
 
 function toSubscription(row) {
   if (!row) return null;
@@ -149,8 +174,8 @@ export function isSubscriptionActive(roomId) {
   return Boolean(getSubscription(roomId)?.active);
 }
 
-/** Guarda a sala ativa para o Guardiao voltar sozinho depois de um restart. */
-export function setGuardianState(roomId) {
+/** Guarda uma sala ativa para o Guardiao voltar sozinho depois de um restart. */
+export function setGuardianRoom(roomId) {
   const id = String(roomId || "");
   if (!db || !setStateStmt || !ROOM_ID.test(id)) return false;
   try {
@@ -162,25 +187,49 @@ export function setGuardianState(roomId) {
   }
 }
 
-export function getGuardianState() {
-  if (!db || !selectStateStmt) return null;
+/** Remove uma sala do estado persistido (saida explicita ou assinatura expirada). */
+export function clearGuardianRoom(roomId) {
+  const id = String(roomId || "");
+  if (!db || !clearOneStateStmt || !ROOM_ID.test(id)) return false;
   try {
-    const row = selectStateStmt.get();
-    if (!row) return null;
-    return {
-      room_id: row.room_id,
-      armed: Boolean(row.armed),
-      updated_at: row.updated_at,
-    };
-  } catch {
-    return null;
+    clearOneStateStmt.run(id);
+    return true;
+  } catch (error) {
+    console.warn(`[guardian] falha ao limpar estado: ${error?.message || error}`);
+    return false;
   }
 }
 
-export function clearGuardianState() {
-  if (!db || !clearStateStmt) return false;
+/** Todas as salas armadas que devem ser retomadas apos um restart. */
+export function listGuardianRooms() {
+  if (!db || !listStateStmt) return [];
   try {
-    clearStateStmt.run();
+    return listStateStmt.all().map((row) => ({
+      room_id: row.room_id,
+      armed: Boolean(row.armed),
+      updated_at: row.updated_at,
+    }));
+  } catch (error) {
+    console.warn(`[guardian] falha ao listar estados: ${error?.message || error}`);
+    return [];
+  }
+}
+
+// Compatibilidade com o codigo antigo de sala unica.
+export function setGuardianState(roomId) {
+  return setGuardianRoom(roomId);
+}
+
+export function getGuardianState() {
+  const rows = listGuardianRooms();
+  return rows[0] || null;
+}
+
+export function clearGuardianState(roomId) {
+  if (roomId) return clearGuardianRoom(roomId);
+  if (!db || !clearAllStateStmt) return false;
+  try {
+    clearAllStateStmt.run();
     return true;
   } catch {
     return false;

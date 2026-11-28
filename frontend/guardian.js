@@ -347,6 +347,13 @@
 
   async function deactivateGuardian() {
     if (joining) return;
+    const roomId = readGuardRoom();
+    if (!roomId) {
+      setStatus("error", "Falha ao desconectar");
+      showError("Não há uma sala salva para desconectar.");
+      return;
+    }
+
     joining = true;
     if (els.joinBtn) els.joinBtn.disabled = true;
     if (els.disconnectBtn) els.disconnectBtn.disabled = true;
@@ -355,7 +362,7 @@
       const response = await fetch(`${HTTP_BASE}/api/bot/leave`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({}),
+        body: JSON.stringify({ roomId }),
       });
       const json = await response.json().catch(() => null);
       if (!response.ok || !json?.ok) throw new Error(json?.error || "Falha ao desconectar.");

@@ -1,5 +1,6 @@
 import "dotenv/config";
 import { Client } from "@imvu/client";
+import { Bot } from "@imvu/bot";
 import {
   gerarResposta,
   podeResponder,
@@ -13,22 +14,20 @@ import {
   ensureSubscription,
   getSubscription,
   isSubscriptionActive,
-  setGuardianState,
-  getGuardianState,
-  clearGuardianState,
+  setGuardianRoom,
+  clearGuardianRoom,
+  listGuardianRooms,
 } from "./subscriptions.js";
 
 /**
- * Guardião de Sala: bot de companhia que fica online na sala do usuário,
- * dá boas-vindas a quem entra e responde no chat com a IA do Google Gemini.
+ * Guardião de Sala multi-sala.
  *
- * Usa a mesma biblioteca oficial do antigo DJ (@imvu/client), que já
- * mantém presença via keepalive de 45s e reconecta o IMQ sozinha. Aqui
- * adicionamos: boas-vindas, respostas, anti-flood e reentrada automática
- * enquanto a assinatura da sala estiver ativa.
+ * Um único Client/Bot (uma conta) mantém várias BotRooms ao mesmo tempo.
+ * O @imvu/bot cuida de presença, keepalive, rate limit por sala/conta,
+ * joins escalonados e rejoin. Aqui ficam as regras do Guardião: IA,
+ * boas-vindas, outfit, assinatura e eventos para o Modo Detetive.
  */
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const clean = (value) => String(value ?? "").trim();
 
 const PLACEHOLDERS = new Set([
@@ -43,10 +42,9 @@ const isPlaceholder = (value) => {
 };
 
 const MIN_SEND_INTERVAL_MS = Math.max(
-  1_500,
+  1_000,
   Number(process.env.BOT_SEND_INTERVAL_MS) || 1_500
 );
-const MAX_PENDING_MESSAGES = 12;
 const MAX_CHAT_TEXT = 400;
 const WELCOME_COOLDOWN_MS = 10 * 60_000;
 const SUBSCRIPTION_CHECK_MS = 60_000;
@@ -54,37 +52,51 @@ const REJOIN_BASE_DELAY_MS = 15_000;
 const REJOIN_MAX_DELAY_MS = 5 * 60_000;
 const ROOM_ID = /^\d+-\d+$/;
 
+// O @imvu/client envia POST {} em /participants; o IMVU exige o id.
+// O patch é aplicado uma única vez por Client para funcionar com joins
+// concorrentes em várias salas.
+const patchedClients = new WeakSet();
+
+function patchParticipantJoin(client) {
+  if (!client || patchedClients.has(client)) return;
+  const originalRequest = client.request.bind(client);
+
+  client.request = function patchedRequest(url, options = {}) {
+    const method = String(options.method || "GET").toUpperCase();
+    const cleanUrl = String(url).split("?")[0].replace(/\/+$/, "");
+    const data = options.data;
+    const emptyData =
+      !data ||
+      (typeof data === "object" &&
+        !Array.isArray(data) &&
+        Object.keys(data).length === 0);
+
+    if (method === "POST" && cleanUrl.endsWith("/participants") && emptyData) {
+      return originalRequest(url, {
+        ...options,
+        data: { id: `https://api.imvu.com/user/user-${client.rest.cid}` },
+      });
+    }
+    return originalRequest(url, options);
+  };
+
+  patchedClients.add(client);
+}
+
 class GuardianBot {
   constructor() {
     this.client = null;
-    this.session = null;
+    this.bot = null;
     this.loginPromise = null;
-    this.joining = false;
-    this.connected = false;
-    this.armed = false;
-    this.mode = "guardiao";
-    this.roomId = "";
-    this.roomName = "";
-    this.desiredRoomId = "";
-    this.joinedAt = 0;
-    this.lastError = "";
-    this.lastSentAt = 0;
-    this.sendChain = Promise.resolve();
-    this.pendingSends = 0;
     this.username = "";
     this.botDisplayName = "";
+    this.lastError = "";
+    this.rooms = new Map();
+    this.joiningRooms = new Map();
     this.onParticipantEvent = null;
-    this.rejoinTimer = null;
-    this.rejoinAttempts = 0;
     this.watchdog = null;
-    this.welcomed = new Map();
-    this.welcomeCount = 0;
-    this.replyCount = 0;
-    this.lastWelcomeAt = 0;
-    this.lastReplyAt = 0;
-    this.subscription = null;
-    this.events = [];
-    this.leaving = false;
+    this.stopping = false;
+    this.startWatchdog();
   }
 
   credentials() {
@@ -110,8 +122,15 @@ class GuardianBot {
   botNames() {
     const names = [this.username, "Guardião", "Guardiao"];
     if (this.username) names.push(this.username.replace(/\d+$/, ""));
-    const self = this.session?.participant?.(this.botCid());
-    names.push(self?.user?.displayName, self?.user?.username, this.botDisplayName);
+
+    for (const room of this.bot?.rooms?.values?.() || []) {
+      const self = room.participant?.(this.botCid());
+      if (!self?.user) continue;
+      names.push(self.user.displayName, self.user.username);
+      break;
+    }
+
+    names.push(this.botDisplayName);
     return [...new Set(names.map(clean).filter(Boolean))];
   }
 
@@ -141,8 +160,70 @@ class GuardianBot {
     });
   }
 
-  async ensureClient() {
-    if (this.client?.authenticated) return this.client;
+  attachBot(bot) {
+    bot.on("message", (message) => {
+      this.onMessage(message).catch((error) => {
+        const roomId = String(message?.source?.id || "");
+        this.setRoomError(roomId, error);
+        console.warn(`[guardian] IA falhou: ${error?.message || error}`);
+      });
+    });
+
+    bot.on("participantJoin", (participant, room) => {
+      this.onJoin(room.id, participant);
+    });
+
+    bot.on("participantLeave", (event, room) => {
+      this.onParticipantLeave(room.id, event);
+    });
+
+    bot.on("participantUpdate", (participant, changes, room) => {
+      this.onParticipantUpdate(room.id, participant, changes);
+    });
+
+    bot.on("roomLeave", (room, reason) => {
+      this.onRoomLeave(room.id, reason);
+    });
+
+    bot.on("roomRejoin", (room) => {
+      this.onRoomRejoin(room.id);
+    });
+
+    bot.on("booted", (room, by) => {
+      this.onBooted(room.id, by);
+    });
+
+    bot.on("error", (error, source) => {
+      const roomId = String(source?.id || "");
+      this.setRoomError(roomId, error);
+      console.warn(`[guardian] erro no bot: ${error?.message || error}`);
+    });
+  }
+
+  createState(botRoom) {
+    return {
+      roomId: botRoom.id,
+      roomName: botRoom.name || botRoom.id,
+      armed: true,
+      joining: false,
+      rejoining: false,
+      joinedAt: Date.now(),
+      welcomeCount: 0,
+      replyCount: 0,
+      lastWelcomeAt: 0,
+      lastReplyAt: 0,
+      welcomed: new Map(),
+      events: [],
+      subscription: null,
+      lastError: "",
+      rejoinTimer: null,
+      rejoinAttempts: 0,
+      mode: "guardiao",
+    };
+  }
+
+  async ensureBot() {
+    if (this.client?.authenticated && this.bot) return this.bot;
     if (this.loginPromise) return this.loginPromise;
 
     const credentials = this.credentials();
@@ -164,21 +245,49 @@ class GuardianBot {
       );
     }
 
-    const candidates = [...new Set([credentials.username, credentials.email].filter(Boolean))];
+    const candidates = [
+      ...new Set([credentials.username, credentials.email].filter(Boolean)),
+    ];
+
     this.loginPromise = (async () => {
       let lastError = null;
       for (const loginName of candidates) {
         const client = new Client();
         try {
           await client.login(loginName, credentials.password);
+          patchParticipantJoin(client);
+
+          const bot = new Bot({
+            client,
+            prefix: "!",
+            admins: [process.env.ADMIN_CID].filter(Boolean),
+            help: false,
+            ims: false,
+            joinInterval: 1_500,
+            maxQueue: 20,
+            rateLimit: { messages: 1, perMs: MIN_SEND_INTERVAL_MS },
+            globalRateLimit: { messages: 20, perMs: 10_000 },
+            rejoin: { afterBoot: false, delays: [5_000, 15_000, 60_000] },
+            join: {
+              observeParticipants: true,
+              ignoreOwnMessages: true,
+              leaveWhenBooted: true,
+              keepAliveInterval: 45_000,
+            },
+          });
+          this.attachBot(bot);
+
           this.client = client;
+          this.bot = bot;
           this.username = loginName;
           this.lastError = "";
           console.log(`[guardian] login ok (${loginName})`);
-          return client;
+          return bot;
         } catch (error) {
           lastError = error;
-          console.warn(`[guardian] login falhou (${loginName}): ${error?.message || error}`);
+          console.warn(
+            `[guardian] login falhou (${loginName}): ${error?.message || error}`
+          );
           try {
             await client.logout();
           } catch {
@@ -186,9 +295,12 @@ class GuardianBot {
           }
         }
       }
+
       this.lastError =
         "Login do bot falhou. Confira BOT_USERNAME/BOT_EMAIL e BOT_PASSWORD.";
-      throw new Error(`${this.lastError}${lastError?.message ? ` (${lastError.message})` : ""}`);
+      throw new Error(
+        `${this.lastError}${lastError?.message ? ` (${lastError.message})` : ""}`
+      );
     })().finally(() => {
       this.loginPromise = null;
     });
@@ -196,220 +308,351 @@ class GuardianBot {
     return this.loginPromise;
   }
 
-  attachSession(session) {
-    session.on("message", (message) => {
-      this.onMessage(message).catch((error) => {
-        this.lastError = error?.message || String(error);
-        console.warn(`[guardian] IA falhou: ${this.lastError}`);
-      });
-    });
-    session.on("join", (participant) => this.onJoin(participant));
-    session.on("leave", (event) => this.onParticipantLeave(event));
-    session.on("seat", (event) => this.onParticipantSeat(event));
-    session.on("close", (event) => this.onSessionClose(session, event));
-    session.on("error", (error) => {
-      this.lastError = error?.message || String(error);
-      console.warn(`[guardian] erro no chat: ${this.lastError}`);
-    });
-  }
-
-  async join(roomId, { modo = "guardiao" } = {}) {
+  async join(roomId, { modo = "guardiao", resume = false, rejoin = false } = {}) {
     const id = clean(roomId);
     if (!ROOM_ID.test(id)) {
       throw new Error("ID de sala invalido. Use o formato 123456-1.");
     }
-    if (modo && modo !== "guardiao") {
+    if (modo !== "guardiao") {
       throw new Error("Modo invalido. Use modo=guardiao.");
     }
-    if (this.joining) {
-      throw new Error("O Guardiao ja esta entrando em uma sala. Aguarde.");
+    if (this.stopping) {
+      throw new Error("O Guardiao esta encerrando. Tente novamente em instantes.");
     }
 
-    this.mode = "guardiao";
-    this.lastError = "";
-    this.clearRejoin();
-    this.joining = true;
+    const pending = this.joiningRooms.get(id);
+    if (pending) return pending;
+
+    const state = this.rooms.get(id);
+    const current = this.bot?.rooms.get(id);
+    if (state?.armed && current && !current.session.closed) {
+      this.clearRejoin(id);
+      state.joining = false;
+      state.rejoining = false;
+      state.lastError = "";
+      if (!resume) state.subscription = ensureSubscription(id);
+      setGuardianRoom(id);
+      return this.statusForRoom(id);
+    }
+
+    if (resume && !isSubscriptionActive(id)) {
+      clearGuardianRoom(id);
+      this.rooms.delete(id);
+      throw new Error("Assinatura expirada; Guardiao nao retomou a sala.");
+    }
+
+    const promise = this.doJoin(id, { resume, rejoin });
+    this.joiningRooms.set(id, promise);
     try {
-      if (this.session) await this.leave({ logout: false });
+      return await promise;
+    } finally {
+      if (this.joiningRooms.get(id) === promise) this.joiningRooms.delete(id);
+    }
+  }
 
-      const client = await this.ensureClient();
-      const room = await client.rooms.fetch(id, { force: true });
-      if (!room) throw new Error("Sala nao encontrada.");
+  async doJoin(id, { resume = false, rejoin = false } = {}) {
+    const previous = this.rooms.get(id);
+    this.clearRejoin(id);
+    if (previous) {
+      previous.joining = true;
+      previous.lastError = "";
+    }
 
-      const chat = await room.chat();
-      if (!chat) throw new Error("Essa sala nao tem chat classico para o Guardiao entrar.");
+    try {
+      const bot = await this.ensureBot();
+      if (this.stopping) throw new Error("O Guardiao esta encerrando.");
 
-      // O @imvu/client envia POST {} em /participants; o IMVU exige o id.
-      const originalRequest = client.request;
-      client.request = function patchedRequest(url, options = {}) {
-        const method = String(options.method || "GET").toUpperCase();
-        const cleanUrl = String(url).split("?")[0].replace(/\/+$/, "");
-        const data = options.data;
-        const emptyData =
-          !data ||
-          (typeof data === "object" &&
-            !Array.isArray(data) &&
-            Object.keys(data).length === 0);
-        if (method === "POST" && cleanUrl.endsWith("/participants") && emptyData) {
-          return originalRequest.call(client, url, {
-            ...options,
-            data: { id: `https://api.imvu.com/user/user-${client.rest.cid}` },
-          });
-        }
-        return originalRequest.call(client, url, options);
-      };
-
-      let session;
-      try {
-        session = await room.join({
-          observeParticipants: true,
-          ignoreOwnMessages: true,
-          leaveWhenBooted: true,
-          keepAliveInterval: 45_000,
-        });
-      } finally {
-        delete client.request;
+      // Se uma sessão antiga ficou fechada no mapa do Bot (rejoin em curso),
+      // remove antes de abrir uma nova; bot.join() devolveria a sala fechada.
+      const stale = bot.rooms.get(id);
+      if (stale?.session.closed) {
+        await bot.leave(id).catch(() => {});
       }
 
-      this.attachSession(session);
-      this.session = session;
-      this.connected = true;
-      const self = session.participant?.(this.botCid());
+      const botRoom = await bot.join(id);
+      if (!botRoom || botRoom.session.closed) {
+        throw new Error("O chat da sala fechou logo apos a entrada.");
+      }
+
+      const subscription = resume
+        ? getSubscription(id)
+        : ensureSubscription(id);
+
+      if (resume && !subscription?.active) {
+        await bot.leave(id).catch(() => {});
+        clearGuardianRoom(id);
+        this.rooms.delete(id);
+        throw new Error("Assinatura expirada; Guardiao nao retomou a sala.");
+      }
+
+      const next = previous || this.createState(botRoom);
+      const wasArmed = Boolean(previous?.armed);
+      if (previous && !wasArmed) {
+        next.events = [];
+        next.welcomeCount = 0;
+        next.replyCount = 0;
+        next.lastWelcomeAt = 0;
+        next.lastReplyAt = 0;
+        next.welcomed.clear();
+      }
+
+      next.roomName = botRoom.name || id;
+      next.armed = true;
+      next.joining = false;
+      next.rejoining = false;
+      next.rejoinAttempts = 0;
+      next.subscription = subscription;
+      next.lastError = "";
+      next.joinedAt = Date.now();
+      this.rooms.set(id, next);
+
+      const self = botRoom.participant(this.botCid());
       this.botDisplayName = clean(
-        self?.user?.displayName || self?.user?.username || ""
+        self?.user?.displayName ||
+          self?.user?.username ||
+          this.botDisplayName
       );
-      this.armed = true;
-      this.roomId = id;
-      this.roomName = room.name || id;
-      this.desiredRoomId = id;
-      this.joinedAt = Date.now();
-      this.lastSentAt = Date.now();
-      this.rejoinAttempts = 0;
-      this.welcomeCount = 0;
-      this.replyCount = 0;
-      this.lastWelcomeAt = 0;
-      this.lastReplyAt = 0;
-      this.welcomed.clear();
-      this.events = [];
-      this.subscription = ensureSubscription(id);
-      setGuardianState(id);
-      this.startWatchdog();
+
+      setGuardianRoom(id);
+      this.pushEvent(
+        id,
+        rejoin ? "rejoin" : "connect",
+        rejoin
+          ? `🔄 Guardiao voltou para a sala ${next.roomName}`
+          : `🛡️ Guardiao entrou na sala ${next.roomName}`
+      );
 
       console.log(
-        `[guardian] entrou na sala ${id} (${this.roomName}); modo=${this.mode}; assinatura=${
-          this.subscription?.active ? "ativa" : "inativa"
-        }`
+        `[guardian] entrou na sala ${id} (${next.roomName}); assinatura=${
+          subscription?.active ? "ativa" : "inativa"
+        }; salas=${this.rooms.size}`
       );
-      this.pushEvent("connect", `🛡️ Guardiao entrou na sala ${this.roomName}`);
-      await this.anunciarOutfit();
-      const mention = this.mentionName();
-      await this.sendChat(
-        `🛡️ Guardião ativo! Para conversar comigo, me chame pelo nome (${mention} ou Guardião) e diga o assunto. Ex: "${mention}, me conta uma piada".`
-      );
-      return this.status();
+
+      await this.anunciarOutfit(id).catch(() => {});
+
+      if (!rejoin) {
+        const mention = this.mentionName();
+        await this.sendToRoom(
+          id,
+          `🛡️ Guardião ativo! Para conversar comigo, me chame pelo nome (${mention} ou Guardião) e diga o assunto. Ex: "${mention}, me conta uma piada".`
+        ).catch(() => {});
+      }
+
+      return this.statusForRoom(id);
     } catch (error) {
+      const state = this.rooms.get(id);
+      if (state) {
+        state.joining = false;
+        state.rejoining = false;
+        state.lastError = error?.message || String(error);
+      }
+      this.lastError = error?.message || String(error);
+
       const apiCode = String(error?.apiCode || error?.response?.error || "");
       if (apiCode === "CHAT_PARTICIPANT-011") {
         this.lastError =
           "O IMVU recusou a entrada (CHAT_PARTICIPANT-011). Use uma conta registrada (nao Guest) e uma sala que permita o bot.";
         throw new Error(this.lastError);
       }
-      this.lastError = error?.message || String(error);
       throw error;
-    } finally {
-      this.joining = false;
     }
   }
 
-  async leave({ logout = false, preserveState = false } = {}) {
-    if (this.leaving) return this.status();
-    this.leaving = true;
+  async leave({ logout = false, preserveState = false, roomId = "" } = {}) {
+    const id = clean(roomId);
+    if (id) {
+      return this.leaveRoom(id, { preserveState, logout });
+    }
+
+    const ids = new Set([
+      ...this.rooms.keys(),
+      ...(this.bot?.rooms?.keys?.() || []),
+    ]);
+    for (const rid of ids) {
+      await this.leaveRoom(rid, {
+        preserveState,
+        silent: true,
+        keepState: false,
+      });
+    }
+    if (logout) await this.logout();
+    return this.status();
+  }
+
+  async leaveRoom(
+    roomId,
+    { preserveState = false, silent = false, keepState = false, logout = false } = {}
+  ) {
+    const id = clean(roomId);
+    const state = this.rooms.get(id);
+    if (state) {
+      state.armed = false;
+      state.joining = false;
+      state.rejoining = false;
+      this.clearRejoin(id);
+    }
+
+    if (this.bot?.rooms.has(id)) {
+      try {
+        await this.bot.leave(id);
+      } catch (error) {
+        this.lastError = error?.message || String(error);
+      }
+    }
+
+    if (!keepState) this.rooms.delete(id);
+    if (!preserveState) clearGuardianRoom(id);
+
+    const hasLiveRoom =
+      [...this.rooms.values()].some((room) => room.armed) ||
+      this.joiningRooms.size > 0 ||
+      Boolean(this.bot?.rooms?.size);
+    if (logout && !hasLiveRoom) await this.logout();
+
+    if (!silent) console.log(`[guardian] saiu da sala ${id}`);
+    return this.statusForRoom(id);
+  }
+
+  async logout() {
     try {
-      this.armed = false;
-      this.desiredRoomId = "";
-      this.clearRejoin();
-      this.stopWatchdog();
-      if (!preserveState) clearGuardianState();
-
-      const session = this.session;
-      const previousRoom = this.roomId;
-      this.session = null;
-      this.connected = false;
-      this.roomId = "";
-      this.roomName = "";
-      this.joinedAt = 0;
-
-      if (session) {
-        try {
-          await session.leave();
-        } catch (error) {
-          this.lastError = error?.message || String(error);
-        }
-      }
-
-      if (logout && this.client) {
-        try {
-          await this.client.logout();
-        } catch (error) {
-          console.warn(`[guardian] logout falhou: ${error?.message || error}`);
-        }
-        this.client = null;
-        this.username = "";
-      }
-
-      if (previousRoom) console.log(`[guardian] saiu da sala ${previousRoom}`);
-      return this.status();
-    } finally {
-      this.leaving = false;
+      await this.bot?.stop();
+    } catch (error) {
+      console.warn(`[guardian] parada do bot falhou: ${error?.message || error}`);
     }
+    try {
+      await this.client?.logout();
+    } catch (error) {
+      console.warn(`[guardian] logout falhou: ${error?.message || error}`);
+    }
+
+    this.bot = null;
+    this.client = null;
+    this.username = "";
+    this.botDisplayName = "";
+    this.rooms.clear();
+    this.joiningRooms.clear();
   }
 
-  shutdown() {
-    this.armed = false;
-    this.clearRejoin();
+  async shutdown() {
+    this.stopping = true;
     this.stopWatchdog();
-    return this.leave({ logout: true, preserveState: true });
+    this.clearAllRejoins();
+
+    try {
+      await this.bot?.stop();
+    } catch (error) {
+      console.warn(`[guardian] shutdown do bot falhou: ${error?.message || error}`);
+    }
+    try {
+      await this.client?.logout();
+    } catch (error) {
+      console.warn(`[guardian] shutdown logout falhou: ${error?.message || error}`);
+    }
+
+    this.bot = null;
+    this.client = null;
+    this.username = "";
+    this.botDisplayName = "";
+    this.rooms.clear();
+    this.joiningRooms.clear();
+    this.stopping = false;
   }
 
   /**
-   * Depois de um restart do processo (deploy/crash), retoma a sala que estava
-   * ativa se a assinatura ainda estiver valida.
+   * Depois de um restart do processo, retoma todas as salas armadas cuja
+   * assinatura ainda esteja valida.
    */
   async resume() {
-    const state = getGuardianState();
-    if (!state?.armed || !state.room_id) return null;
-    if (this.connected || this.joining) return this.status();
-    if (!isSubscriptionActive(state.room_id)) {
-      clearGuardianState();
-      this.lastError = "Assinatura expirada; Guardiao nao retomou a sala.";
-      return null;
+    const states = listGuardianRooms();
+    if (!states.length) return null;
+
+    const active = [];
+    for (const state of states) {
+      if (!state?.room_id || !ROOM_ID.test(String(state.room_id))) continue;
+      if (!isSubscriptionActive(state.room_id)) {
+        clearGuardianRoom(state.room_id);
+        continue;
+      }
+      active.push(String(state.room_id));
     }
+    if (!active.length) return null;
+
     try {
-      console.log(`[guardian] retomando sala ${state.room_id} apos restart`);
-      const status = await this.join(state.room_id, { modo: "guardiao" });
-      this.pushEvent("resume", `🔄 Sala ${state.room_id} retomada apos restart`);
-      return status;
+      await this.ensureBot();
     } catch (error) {
       this.lastError = error?.message || String(error);
-      console.warn(`[guardian] nao consegui retomar a sala: ${this.lastError}`);
+      console.warn(`[guardian] resume sem login: ${this.lastError}`);
       return null;
     }
+
+    for (const roomId of active) {
+      if (this.stopping) break;
+      try {
+        console.log(`[guardian] retomando sala ${roomId} apos restart`);
+        await this.join(roomId, { modo: "guardiao", resume: true });
+        this.pushEvent(roomId, "resume", `🔄 Sala ${roomId} retomada apos restart`);
+      } catch (error) {
+        this.setRoomError(roomId, error);
+        console.warn(
+          `[guardian] nao consegui retomar ${roomId}: ${error?.message || error}`
+        );
+      }
+    }
+
+    return this.status();
   }
 
-  onSessionClose(session, event) {
-    if (this.session !== session) return;
-    const previousRoom = this.roomId;
-    this.session = null;
-    this.connected = false;
-    this.roomId = "";
-    this.roomName = "";
-    this.joinedAt = 0;
+  setRoomError(roomId, error) {
+    const id = String(roomId || "");
+    const message = error?.message || String(error || "");
+    if (id) {
+      const state = this.rooms.get(id);
+      if (state) state.lastError = message;
+    }
+    this.lastError = message;
+  }
 
-    if (event?.reason === "booted") this.lastError = "O Guardiao foi expulso da sala.";
-    else if (event?.reason === "removed") this.lastError = "O Guardiao foi removido da sala.";
-    console.log(`[guardian] chat fechado (${event?.reason || "desconhecido"})`);
+  onRoomRejoin(roomId) {
+    const state = this.rooms.get(roomId);
+    if (!state) return;
+    state.roomName = this.bot?.rooms.get(roomId)?.name || state.roomName;
+    state.armed = true;
+    state.rejoining = false;
+    state.rejoinAttempts = 0;
+    state.lastError = "";
+    state.joinedAt = Date.now();
+    this.pushEvent(roomId, "rejoin", `🔄 Guardiao reconectou na sala ${state.roomName}`);
+    this.clearRejoin(roomId);
+    void this.anunciarOutfit(roomId).catch(() => {});
+  }
 
-    if (this.armed && previousRoom) this.scheduleRejoin(previousRoom);
+  onRoomLeave(roomId, reason) {
+    const state = this.rooms.get(roomId);
+    if (!state) return;
+
+    const labels = {
+      booted: "O Guardiao foi expulso da sala.",
+      removed: "O Guardiao foi removido da sala.",
+      left: "O Guardiao saiu da sala.",
+    };
+    state.lastError = labels[reason] || "O chat da sala fechou.";
+    state.rejoining = false;
+    this.pushEvent(roomId, "leave", `⚠️ ${state.lastError}`);
+
+    if (state.armed && isSubscriptionActive(roomId)) {
+      this.scheduleRejoin(roomId);
+      return;
+    }
+
+    state.armed = false;
+    clearGuardianRoom(roomId);
+  }
+
+  onBooted(roomId, by) {
+    const state = this.rooms.get(roomId);
+    if (!state) return;
+    state.lastError = `O Guardiao foi expulso da sala${by ? ` por ${by}` : ""}.`;
+    this.pushEvent(roomId, "booted", `⚠️ ${state.lastError}`);
   }
 
   resolveParticipantName(participant) {
@@ -421,39 +664,69 @@ class GuardianBot {
     }
     return participant
       .fetchUser()
-      .then((user) => clean(user?.displayName || user?.username) || `user-${participant.userId}`)
+      .then(
+        (user) =>
+          clean(user?.displayName || user?.username) ||
+          `user-${participant.userId}`
+      )
       .catch(() => `user-${participant?.userId || ""}`);
   }
 
-  onJoin(participant) {
-    if (!this.armed || !this.connected) return;
+  onJoin(roomId, participant) {
+    const state = this.rooms.get(roomId);
+    if (!state?.armed) return;
+
     const userId = String(participant?.userId || "");
     if (!userId || userId === this.botCid()) return;
 
-    this.emitParticipantEvent("join", participant);
+    this.emitParticipantEvent(roomId, "join", participant);
 
     const now = Date.now();
-    const last = this.welcomed.get(userId) || 0;
+    const last = state.welcomed.get(userId) || 0;
     if (now - last < WELCOME_COOLDOWN_MS) return;
-    this.welcomed.set(userId, now);
-    if (this.welcomed.size > 500) {
-      const oldest = this.welcomed.keys().next().value;
-      if (oldest) this.welcomed.delete(oldest);
+    state.welcomed.set(userId, now);
+    if (state.welcomed.size > 500) {
+      const oldest = state.welcomed.keys().next().value;
+      if (oldest) state.welcomed.delete(oldest);
     }
 
     this.resolveParticipantName(participant)
       .then((rawName) => {
-        if (!this.connected) return;
+        const current = this.rooms.get(roomId);
+        if (!current?.armed) return;
         const name = clean(rawName).slice(0, 40) || `user-${userId}`;
-        this.welcomeCount += 1;
-        this.lastWelcomeAt = Date.now();
-        this.pushEvent("welcome", `👋 ${name} entrou na sala`);
+        current.welcomeCount += 1;
+        current.lastWelcomeAt = Date.now();
+        this.pushEvent(roomId, "welcome", `👋 ${name} entrou na sala`);
         const mention = this.mentionName();
-        return this.sendChat(
+        return this.sendToRoom(
+          roomId,
           `👋 Bem-vindo(a), ${name}! Se quiser conversar, me chame por ${mention} ou Guardião e diga o assunto.`
         );
       })
       .catch(() => {});
+  }
+
+  onParticipantLeave(roomId, event) {
+    const userId = String(event?.userId || "");
+    if (!userId || userId === this.botCid()) return;
+    const participant =
+      event?.participant ||
+      this.bot?.rooms.get(roomId)?.participant?.(userId);
+    this.emitParticipantEvent(
+      roomId,
+      "leave",
+      participant || { userId }
+    );
+  }
+
+  onParticipantUpdate(roomId, participant, changes) {
+    if (!Array.isArray(changes) || !changes.includes("seat")) return;
+    const userId = String(participant?.userId || "");
+    if (!userId || userId === this.botCid()) return;
+    this.emitParticipantEvent(roomId, "seat", participant, {
+      seatNumber: Number(participant?.seatNumber) || 0,
+    });
   }
 
   profileFromParticipant(participant) {
@@ -477,12 +750,12 @@ class GuardianBot {
     return { cid, username, displayName, avatar, portrait, profileUrl };
   }
 
-  emitParticipantEvent(type, participant, extra = {}) {
+  emitParticipantEvent(roomId, type, participant, extra = {}) {
     const profile = this.profileFromParticipant(participant);
     if (!profile.cid || profile.cid === this.botCid()) return;
     if (typeof this.onParticipantEvent !== "function") return;
     try {
-      this.onParticipantEvent(type, profile, extra);
+      this.onParticipantEvent(roomId, type, profile, extra);
     } catch (error) {
       console.warn(
         `[guardian] onParticipantEvent falhou: ${error?.message || error}`
@@ -490,55 +763,54 @@ class GuardianBot {
     }
   }
 
-  onParticipantLeave(event) {
-    const userId = String(event?.userId || "");
-    if (!userId || userId === this.botCid()) return;
-    const participant = event?.participant || this.session?.participant?.(userId);
-    this.emitParticipantEvent("leave", participant || { userId });
-  }
-
-  onParticipantSeat(event) {
-    const userId = String(event?.userId || "");
-    if (!userId || userId === this.botCid()) return;
-    const participant = this.session?.participant?.(userId);
-    this.emitParticipantEvent("seat", participant || { userId }, {
-      seatNumber: Number(event?.seatNumber) || 0,
-    });
-  }
-
   async onMessage(message) {
-    if (!this.armed || !this.connected) return;
+    const roomId = String(message?.source?.id || "");
+    const state = this.rooms.get(roomId);
+    if (!state?.armed) return;
+    if (message?.source?.type !== "room") return;
     if (!message || message.whisper || message.action) return;
 
     const text = clean(message.text).slice(0, MAX_CHAT_TEXT);
     if (!text || text.startsWith("!")) return;
 
-    const userId = String(message.userId || "");
+    const userId = String(message.author?.id || message.userId || "");
     if (!userId || userId === this.botCid()) return;
     if (!this.isAddressed(text)) return;
-    if (!podeResponder(userId)) return;
 
-    if (!isSubscriptionActive(this.roomId)) {
-      this.lastError = "Assinatura do Guardiao expirou. O bot saiu da sala.";
-      this.pushEvent("expired", "⚠️ Assinatura expirada; Guardiao desligado.");
-      void this.leave({ logout: false });
+    // Isola memória e cooldown por sala + usuário para não misturar conversas.
+    const userKey = `${roomId}:${userId}`;
+    if (!podeResponder(userKey)) return;
+
+    if (!isSubscriptionActive(roomId)) {
+      state.lastError = "Assinatura do Guardiao expirou. O bot saiu da sala.";
+      state.armed = false;
+      this.pushEvent(roomId, "expired", "⚠️ Assinatura expirada; Guardiao desligado.");
+      clearGuardianRoom(roomId);
+      await this.leaveRoom(roomId, {
+        preserveState: true,
+        keepState: true,
+        silent: true,
+      });
       return;
     }
 
     // Reserva o cool-down antes da chamada da IA para duas mensagens
     // seguidas da mesma pessoa não gerarem duas requisições concorrentes.
-    registrarResposta(userId);
+    registrarResposta(userKey);
 
-    const resposta = await gerarResposta(text, userId);
+    const resposta = await gerarResposta(text, userKey);
     if (!resposta) return;
-    if (!this.armed || !this.connected || !this.session || this.session.closed) return;
-    if (!isSubscriptionActive(this.roomId)) return;
 
-    this.replyCount += 1;
-    this.lastReplyAt = Date.now();
-    this.pushEvent("reply", `💬 Respondeu: ${resposta}`);
-    this.sendChat(resposta).catch((error) => {
-      this.lastError = error?.message || String(error);
+    const current = this.rooms.get(roomId);
+    const botRoom = this.bot?.rooms.get(roomId);
+    if (!current?.armed || !botRoom || botRoom.session.closed) return;
+    if (!isSubscriptionActive(roomId)) return;
+
+    current.replyCount += 1;
+    current.lastReplyAt = Date.now();
+    this.pushEvent(roomId, "reply", `💬 Respondeu: ${resposta}`);
+    await this.sendToRoom(roomId, resposta).catch((error) => {
+      current.lastError = error?.message || String(error);
     });
   }
 
@@ -546,9 +818,11 @@ class GuardianBot {
    * Anuncia o outfit atual do bot na sala, como o cliente oficial faz.
    * Sem isso o cliente 3D dos outros pode deixar o avatar no "Loading".
    */
-  async anunciarOutfit() {
+  async anunciarOutfit(roomId = "") {
+    const id = clean(roomId);
+    const botRoom = this.bot?.rooms.get(id);
     const cid = this.botCid();
-    if (!this.session || this.session.closed || !this.client || !/^\d+$/.test(cid)) {
+    if (!botRoom || botRoom.session.closed || !this.client || !/^\d+$/.test(cid)) {
       return false;
     }
 
@@ -556,7 +830,9 @@ class GuardianBot {
       const outfit = await this.client.resource(
         `https://api.imvu.com/profile_outfit/profile_outfit-${cid}`
       );
-      const products = Array.isArray(outfit?.data?.products) ? outfit.data.products : [];
+      const products = Array.isArray(outfit?.data?.products)
+        ? outfit.data.products
+        : [];
       const pids = [
         ...new Set(
           products
@@ -571,8 +847,8 @@ class GuardianBot {
       ].slice(0, 100);
 
       if (!pids.length) return false;
-      await this.sendChat(`*putOnOutfit ${pids.join(" ")}`);
-      console.log(`[guardian] outfit anunciado (${pids.length} pids)`);
+      await this.sendToRoom(id, `*putOnOutfit ${pids.join(" ")}`);
+      console.log(`[guardian] outfit anunciado em ${id} (${pids.length} pids)`);
       return true;
     } catch (error) {
       console.warn(
@@ -583,13 +859,12 @@ class GuardianBot {
   }
 
   /**
-   * Participantes vivos da sala do bot, via observador IMQ do ChatSession.
-   * Usado pelo Detetive quando o alvo esta na mesma sala do Guardiao.
+   * Participantes vivos de uma sala, via observador IMQ do ChatSession.
    */
   getRoomParticipants(roomId) {
-    if (!this.session || this.session.closed) return [];
-    if (String(this.roomId || "") !== String(roomId || "")) return [];
-    const participants = this.session.participants;
+    const botRoom = this.bot?.rooms.get(String(roomId || ""));
+    if (!botRoom || botRoom.session.closed) return [];
+    const participants = botRoom.participants;
     if (!participants || typeof participants.entries !== "function") return [];
 
     const list = [];
@@ -601,59 +876,77 @@ class GuardianBot {
     return list;
   }
 
+  isConnected(roomId) {
+    const id = String(roomId || "");
+    const state = this.rooms.get(id);
+    const botRoom = this.bot?.rooms.get(id);
+    return Boolean(
+      state?.armed && state?.joinedAt && botRoom && !botRoom.session.closed
+    );
+  }
+
+  roomNameFor(roomId) {
+    const id = String(roomId || "");
+    return String(
+      this.rooms.get(id)?.roomName ||
+        this.bot?.rooms.get(id)?.name ||
+        ""
+    );
+  }
+
+  findParticipantRoom(cid) {
+    const target = String(cid || "");
+    if (!/^\d+$/.test(target)) return null;
+
+    for (const [roomId, botRoom] of this.bot?.rooms?.entries?.() || []) {
+      if (!botRoom || botRoom.session.closed) continue;
+      if (!botRoom.participant(target)) continue;
+      return {
+        roomId,
+        name: botRoom.name || roomId,
+        privacy: String(botRoom.room?.privacy || ""),
+        participants: this.getRoomParticipants(roomId),
+      };
+    }
+    return null;
+  }
+
   /**
    * Envia apenas se o bot estiver exatamente na sala informada.
    * Usado pelo Modo Detetive para nunca vazar alerta para outra sala.
    */
   sendToRoom(roomId, text) {
-    if (!this.connected || !this.session || this.session.closed) {
-      return Promise.resolve(false);
-    }
-    if (String(this.roomId) !== String(roomId || "")) {
-      return Promise.resolve(false);
-    }
-    return this.sendChat(text);
-  }
-
-  /**
-   * Fila anti-ban: nenhuma mensagem sai antes de 1500 ms da anterior,
-   * medida depois do ACK do servidor.
-   */
-  sendChat(text) {
+    const id = String(roomId || "");
     const message = clean(text);
     if (!message) return Promise.resolve(false);
-    if (!this.session || this.session.closed) return Promise.resolve(false);
-    if (this.pendingSends >= MAX_PENDING_MESSAGES) {
-      console.warn("[guardian] fila de mensagens cheia; mensagem descartada");
-      return Promise.resolve(false);
-    }
 
-    this.pendingSends += 1;
-    this.sendChain = this.sendChain.then(async () => {
-      try {
-        const wait = Math.max(0, MIN_SEND_INTERVAL_MS - (Date.now() - this.lastSentAt));
-        if (wait > 0) await sleep(wait);
-        if (!this.session || this.session.closed) return;
-        await this.session.send(message);
-        this.lastSentAt = Date.now();
-      } catch (error) {
-        this.lastError = `Falha ao enviar no chat: ${error?.message || error}`;
-        console.warn(`[guardian] ${this.lastError}`);
-      } finally {
-        this.pendingSends = Math.max(0, this.pendingSends - 1);
-      }
-    });
+    const botRoom = this.bot?.rooms.get(id);
+    if (!botRoom || botRoom.session.closed) return Promise.resolve(false);
 
-    return this.sendChain.then(() => true);
+    return botRoom
+      .say(message)
+      .then(() => true)
+      .catch((error) => {
+        const state = this.rooms.get(id);
+        if (state) state.lastError = `Falha ao enviar no chat: ${error?.message || error}`;
+        console.warn(`[guardian] ${this.rooms.get(id)?.lastError || error}`);
+        return false;
+      });
   }
 
-  pushEvent(type, text) {
-    this.events.unshift({ type, text, at: new Date().toISOString() });
-    if (this.events.length > 12) this.events.length = 12;
+  sendChat(roomId, text) {
+    return this.sendToRoom(roomId, text);
+  }
+
+  pushEvent(roomId, type, text) {
+    const state = this.rooms.get(String(roomId || ""));
+    if (!state) return;
+    state.events.unshift({ type, text, at: new Date().toISOString() });
+    if (state.events.length > 12) state.events.length = 12;
   }
 
   startWatchdog() {
-    this.stopWatchdog();
+    if (this.watchdog) return;
     this.watchdog = setInterval(() => {
       this.watchdogTick().catch((error) => {
         this.lastError = error?.message || String(error);
@@ -670,143 +963,179 @@ class GuardianBot {
   }
 
   async watchdogTick() {
-    if (!this.armed) return;
-    const roomId = this.roomId || this.desiredRoomId;
-    if (!roomId) return;
+    if (this.stopping) return;
+    const expired = [];
 
-    const subscription = getSubscription(roomId);
-    this.subscription = subscription;
-    if (!subscription?.active) {
-      this.lastError = "Assinatura do Guardiao expirou. O bot saiu da sala.";
-      this.pushEvent("expired", "⚠️ Assinatura expirada; Guardiao desligado.");
-      await this.leave({ logout: false });
-      return;
+    for (const [roomId, state] of this.rooms) {
+      if (!state.armed) continue;
+      const subscription = getSubscription(roomId);
+      state.subscription = subscription;
+      if (!subscription?.active) {
+        state.armed = false;
+        state.lastError = "Assinatura do Guardiao expirou. O bot saiu da sala.";
+        this.pushEvent(roomId, "expired", "⚠️ Assinatura expirada; Guardiao desligado.");
+        clearGuardianRoom(roomId);
+        expired.push(roomId);
+        continue;
+      }
+
+      // Rede de seguranca: se a sala sumiu do Bot sem evento de saida,
+      // agenda a reentrada em vez de ficar armada e ausente para sempre.
+      const botRoom = this.bot?.rooms.get(roomId);
+      if (!botRoom && !this.joiningRooms.has(roomId) && !state.rejoinTimer) {
+        this.scheduleRejoin(roomId);
+      }
     }
 
-    if (!this.session || this.session.closed) {
-      this.scheduleRejoin(roomId);
-      return;
+    for (const roomId of expired) {
+      await this.leaveRoom(roomId, {
+        preserveState: true,
+        keepState: true,
+        silent: true,
+      });
     }
+  }
 
-    await this.keepalive().catch(() => {});
+  clearRejoin(roomId) {
+    const state = this.rooms.get(String(roomId || ""));
+    if (!state?.rejoinTimer) return;
+    clearTimeout(state.rejoinTimer);
+    state.rejoinTimer = null;
+  }
+
+  clearAllRejoins() {
+    for (const roomId of this.rooms.keys()) this.clearRejoin(roomId);
   }
 
   scheduleRejoin(roomId) {
-    if (this.rejoinTimer || !this.armed) return;
+    const id = String(roomId || "");
+    const state = this.rooms.get(id);
+    if (!state || state.rejoinTimer || !state.armed) return;
+
     const delay = Math.min(
-      REJOIN_BASE_DELAY_MS * 2 ** this.rejoinAttempts,
+      REJOIN_BASE_DELAY_MS * 2 ** state.rejoinAttempts,
       REJOIN_MAX_DELAY_MS
     );
-    this.rejoinAttempts += 1;
-    this.pushEvent("rejoin", `🔄 Reconectando em ${Math.round(delay / 1000)}s...`);
-    this.rejoinTimer = setTimeout(() => {
-      this.rejoinTimer = null;
-      if (!this.armed) return;
-      if (!isSubscriptionActive(roomId)) {
-        this.armed = false;
-        this.desiredRoomId = "";
-        this.lastError = "Assinatura do Guardiao expirou.";
-        this.pushEvent("expired", "⚠️ Assinatura expirada; Guardiao desligado.");
+    state.rejoinAttempts += 1;
+    state.rejoining = true;
+    this.pushEvent(
+      id,
+      "rejoin",
+      `🔄 Reconectando em ${Math.round(delay / 1000)}s...`
+    );
+
+    state.rejoinTimer = setTimeout(() => {
+      state.rejoinTimer = null;
+      if (!state.armed || this.stopping) return;
+      if (!isSubscriptionActive(id)) {
+        state.armed = false;
+        state.lastError = "Assinatura do Guardiao expirou.";
+        this.pushEvent(id, "expired", "⚠️ Assinatura expirada; Guardiao desligado.");
+        clearGuardianRoom(id);
         return;
       }
-      this.join(roomId).catch((error) => {
-        this.lastError = error?.message || String(error);
-        this.scheduleRejoin(roomId);
+      this.join(id, { modo: "guardiao", rejoin: true }).catch((error) => {
+        state.lastError = error?.message || String(error);
+        this.scheduleRejoin(id);
       });
     }, delay);
-    this.rejoinTimer.unref?.();
-  }
-
-  clearRejoin() {
-    if (this.rejoinTimer) {
-      clearTimeout(this.rejoinTimer);
-      this.rejoinTimer = null;
-    }
+    state.rejoinTimer.unref?.();
   }
 
   /** Renova a presença no chat e serve de ping para o keepalive do Render. */
   async keepalive() {
-    if (this.session && !this.session.closed && this.client?.request) {
-      try {
-        await this.client.request(this.session.participantUrl, {
-          method: "POST",
-          data: {},
-        });
-      } catch (error) {
-        this.lastError = `Keepalive falhou: ${error?.message || error}`;
-      }
-    }
+    // O @imvu/bot mantém o keepalive de cada ChatSession (45s).
     return this.status();
   }
 
   status() {
     const credentials = this.credentials();
-    const subscription = this.roomId ? getSubscription(this.roomId) : this.subscription;
+    const states = [...this.rooms.values()];
+    const active = states.filter((state) => state.armed);
+    const connected = states.some((state) => this.isConnected(state.roomId));
+    const joining =
+      this.joiningRooms.size > 0 ||
+      states.some(
+        (state) =>
+          state.joining ||
+          state.rejoining ||
+          this.bot?.rooms.get(state.roomId)?.session.closed
+      );
+    const first = states.find((state) => state.armed) || states[0] || null;
 
     return {
       configured: credentials.configured,
       loggedIn: Boolean(this.client?.authenticated),
-      joining: this.joining,
-      connected: Boolean(this.connected && this.session && !this.session.closed),
-      armed: this.armed,
-      mode: this.mode,
-      roomId: this.roomId,
-      roomName: this.roomName,
-      joinedAt: this.joinedAt,
-      welcomeCount: this.welcomeCount,
-      replyCount: this.replyCount,
-      lastWelcomeAt: this.lastWelcomeAt,
-      lastReplyAt: this.lastReplyAt,
+      joining,
+      connected,
+      armed: active.length > 0,
+      mode: "guardiao",
+      roomId: first?.roomId || "",
+      roomName: first?.roomName || "",
+      roomCount: states.length,
+      activeRoomCount: active.length,
+      joinedAt: first?.joinedAt || 0,
+      welcomeCount: states.reduce((sum, state) => sum + state.welcomeCount, 0),
+      replyCount: states.reduce((sum, state) => sum + state.replyCount, 0),
+      lastWelcomeAt: Math.max(0, ...states.map((state) => state.lastWelcomeAt || 0)),
+      lastReplyAt: Math.max(0, ...states.map((state) => state.lastReplyAt || 0)),
       cooldownMs: COOLDOWN_MS,
       aiConfigured: isGeminiConfigured(),
       aiModel: geminiModelName(),
       webSearchConfigured: isTavilyConfigured(),
       sendIntervalMs: MIN_SEND_INTERVAL_MS,
-      pendingMessages: this.pendingSends,
-      subscription,
-      events: this.events.slice(0, 8),
+      pendingMessages: 0,
+      subscription: first?.subscription || null,
+      events: first?.events?.slice(0, 8) || [],
       warning: "",
       lastError: this.lastError,
     };
   }
 
   /**
-   * Status com escopo de sala. Só devolve os detalhes reais (nome, contadores,
-   * eventos) quando o bot está conectado exatamente à sala consultada. Para
-   * qualquer outra sala, devolve uma visão genérica sem vazar a sala atual.
+   * Status com escopo de sala. Só devolve os detalhes reais daquela sala;
+   * nunca vaza nome, contadores ou eventos de outra sala.
    */
   statusForRoom(roomId) {
     const id = String(roomId || "");
     if (!ROOM_ID.test(id)) return null;
 
-    const full = this.status();
-    if (full.connected && full.roomId === id) return full;
-
-    return {
-      configured: full.configured,
-      loggedIn: full.loggedIn,
-      joining: full.joining,
-      connected: false,
-      armed: false,
-      mode: full.mode,
+    const state = this.rooms.get(id);
+    const botRoom = this.bot?.rooms.get(id);
+    const connected = this.isConnected(id);
+    const subscription = getSubscription(id) || state?.subscription || null;
+    const base = {
+      configured: this.credentials().configured,
+      loggedIn: Boolean(this.client?.authenticated),
+      joining:
+        this.joiningRooms.has(id) ||
+        Boolean(state?.joining || state?.rejoining || botRoom?.session?.closed),
+      connected,
+      armed: Boolean(state?.armed),
+      mode: "guardiao",
       roomId: id,
-      roomName: `Sala ${id}`,
-      joinedAt: 0,
-      welcomeCount: 0,
-      replyCount: 0,
-      lastWelcomeAt: 0,
-      lastReplyAt: 0,
-      cooldownMs: full.cooldownMs,
-      aiConfigured: full.aiConfigured,
-      aiModel: full.aiModel,
-      webSearchConfigured: full.webSearchConfigured,
-      sendIntervalMs: full.sendIntervalMs,
+      roomName:
+        state?.roomName ||
+        botRoom?.name ||
+        `Sala ${id}`,
+      joinedAt: state?.joinedAt || 0,
+      welcomeCount: state?.welcomeCount || 0,
+      replyCount: state?.replyCount || 0,
+      lastWelcomeAt: state?.lastWelcomeAt || 0,
+      lastReplyAt: state?.lastReplyAt || 0,
+      cooldownMs: COOLDOWN_MS,
+      aiConfigured: isGeminiConfigured(),
+      aiModel: geminiModelName(),
+      webSearchConfigured: isTavilyConfigured(),
+      sendIntervalMs: MIN_SEND_INTERVAL_MS,
       pendingMessages: 0,
-      subscription: getSubscription(id),
-      events: [],
-      warning: full.warning,
-      lastError: "",
+      subscription,
+      events: state?.events?.slice(0, 8) || [],
+      warning: "",
+      lastError: state?.lastError || "",
     };
+
+    return base;
   }
 }
 

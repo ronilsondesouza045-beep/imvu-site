@@ -10,11 +10,12 @@
     "dev": "node --watch server.js"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "dependencies": {
     "@google/generative-ai": "^0.24.1",
-    "@imvu/client": "^0.1.0",
+    "@imvu/bot": "^0.1.2",
+    "@imvu/client": "^0.3.0",
     "@imvu/imq": "^0.1.0",
     "axios": "^1.21.1",
     "better-sqlite3": "^13.2.0",
