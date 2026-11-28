@@ -612,22 +612,6 @@ class GuardianBot {
 
   status() {
     const credentials = this.credentials();
-    const sameAsTracker =
-      credentials.username &&
-      clean(process.env.IMVU_USER) &&
-      credentials.username.toLowerCase() === clean(process.env.IMVU_USER).toLowerCase();
-
-    const warnings = [];
-    if (sameAsTracker) {
-      warnings.push(
-        process.env.BOT_ALLOW_SAME_ACCOUNT
-          ? `O bot usa a mesma conta do rastreador (${
-              credentials.username || "mesma conta"
-            }); assim ele nao consegue dar boas-vindas a voce nem parecer outra pessoa no chat. Use uma conta IMVU separada em BOT_USERNAME/BOT_PASSWORD.`
-          : "A conta do bot e a mesma do rastreador. Use uma conta separada."
-      );
-    }
-
     const subscription = this.roomId ? getSubscription(this.roomId) : this.subscription;
 
     return {
@@ -652,7 +636,7 @@ class GuardianBot {
       pendingMessages: this.pendingSends,
       subscription,
       events: this.events.slice(0, 8),
-      warning: warnings.join(" "),
+      warning: "",
       lastError: this.lastError,
     };
   }
