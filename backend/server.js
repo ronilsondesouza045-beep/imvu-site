@@ -9,10 +9,7 @@ import { RadarTracker } from "./src/tracker.js";
 import { safeNick } from "./src/imvu.js";
 import { pushAvailable, pushPublicKey } from "./src/push.js";
 import { guardianBot } from "./src/guardianBot.js";
-import {
-  initDetective,
-  isPrivateDetectiveRoom,
-} from "./src/detective.js";
+import { initDetective } from "./src/detective.js";
 import { initTelegramBot } from "./src/telegramBot.js";
 import { CinemaService } from "./src/cinema.js";
 import { SITE_URL } from "./src/site.js";
@@ -340,20 +337,6 @@ app.post("/api/detetive/ativar", async (req, res) => {
     return;
   }
 
-  const ownerRoomInfo = guardianBot.roomInfoFor?.(salaDoDono);
-  if (
-    !isPrivateDetectiveRoom({
-      ...(ownerRoomInfo || {}),
-      roomId: salaDoDono,
-    })
-  ) {
-    res.status(409).json({
-      ok: false,
-      error: "O Modo Detetive so funciona na sala privada ou My Room do dono.",
-    });
-    return;
-  }
-
   const logged = await tracker.ensureLogin();
   if (!logged) {
     res.status(503).json({ ok: false, error: tracker.api.lastError || "login falhou" });
@@ -373,9 +356,7 @@ app.post("/api/detetive/ativar", async (req, res) => {
       nickAlvo: profile.username || nick,
       cidAlvo: profile.cid,
     });
-    const relato = await detective
-      .relatarAlvo(profile, { ownerRoom: salaDoDono })
-      .catch(() => "");
+    const relato = await detective.relatarAlvo(profile).catch(() => "");
     const mensagem =
       relato ||
       `🕵️ Modo Detetive ativado: vigiando ${

@@ -266,12 +266,6 @@ export function initDetective({
     }
   }
 
-  function ownerRoomIsPrivate(roomId) {
-    const info = guardianBot.roomInfoFor?.(String(roomId || ""));
-    if (!info) return false;
-    return isPrivateDetectiveRoom(info);
-  }
-
   /**
    * Alerta de entrada em sala privada. Sem link da sala (privada não tem
    * link acessível); com link do primeiro acompanhante, se houver.
@@ -394,17 +388,19 @@ export function initDetective({
     return { room, occupants };
   }
 
-  async function relatarAlvo(profile, { ownerRoom = "" } = {}) {
-    if (ownerRoom && !ownerRoomIsPrivate(ownerRoom)) return "";
+  async function relatarAlvo(profile) {
     const { room, occupants } = await localizarAlvo(profile);
     const alvo =
       profile?.displayName || profile?.username || profile?.cid || "O alvo";
-    return montarAlertaPrivado({
+    const alerta = montarAlertaPrivado({
       alvo,
       room,
       occupants,
       targetCid: String(profile?.cid || ""),
     });
+    if (!alerta || !room?.roomId) return "";
+    if (!claimAlert(String(profile?.cid || ""), room.roomId)) return "";
+    return alerta;
   }
 
   /**
@@ -528,8 +524,12 @@ export function initDetective({
   async function notifyRoomChange(track, previousRoom = null) {
     try {
       if (!track?.room?.roomId || !track?.cid) return;
-      if (!previousRoom?.roomId) return;
-      if (String(previousRoom.roomId) === String(track.room.roomId)) return;
+      if (
+        previousRoom?.roomId &&
+        String(previousRoom.roomId) === String(track.room.roomId)
+      ) {
+        return;
+      }
 
       const targetCid = String(track.cid);
       const rows = selectByCid?.all(targetCid) || [];
@@ -542,14 +542,10 @@ export function initDetective({
       targetRoom = await enriquecerSala(targetRoom, roomId);
       if (!isPrivateDetectiveRoom(targetRoom)) return;
 
-      // Só entrega para dono conectado cuja sala também seja privada.
-      const eligible = rows.filter((row) => {
-        const ownerRoom = String(row.sala_do_dono);
-        return (
-          guardianBot.isConnected?.(ownerRoom) &&
-          ownerRoomIsPrivate(ownerRoom)
-        );
-      });
+      // Entrega apenas para a sala do dono que está com o Guardião conectado.
+      const eligible = rows.filter((row) =>
+        guardianBot.isConnected?.(String(row.sala_do_dono))
+      );
       if (!eligible.length) return;
       if (!claimAlert(targetCid, roomId)) return;
 
