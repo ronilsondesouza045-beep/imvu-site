@@ -3,8 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { safeNick } from "./imvu.js";
-import { classifyRoomType, ROOM_TYPE_LABEL } from "./tracker.js";
-import { gerarFofoca as gerarFofocaPadrao } from "./aiEngine.js";
+import { classifyRoomType, ROOM_TYPE } from "./tracker.js";
 
 /**
  * Modo Detetive (multi-tenant).
@@ -12,7 +11,8 @@ import { gerarFofoca as gerarFofocaPadrao } from "./aiEngine.js";
  * - `detetives_ativos` guarda o alvo de cada dono_id (UUID do navegador).
  * - O watch no tracker eh compartilhado por alvo; os alertas sao roteados
  *   APENAS para a sala do dono que ativou aquele detetive.
- * - A geracao da fofoca usa o Gemini; se falhar, cai num texto dramatico.
+ * - Alerta apenas em entrada/troca para sala privada; sem link de sala,
+ *   com link do primeiro acompanhante quando houver.
  */
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -24,7 +24,37 @@ const ALERT_COOLDOWN_MS = Math.max(
   10_000,
   Number(process.env.DETECTIVE_ALERT_COOLDOWN_MS) || 30_000
 );
+// Entrou junto com alguém? Espera o roster assentar antes de ler os ocupantes.
+const ROSTER_WAIT_MS = Math.max(
+  3_000,
+  Math.min(5_000, Number(process.env.DETECTIVE_ROSTER_WAIT_MS) || 4_000)
+);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * O Modo Detetive só alerta em My Room / sala privada. `privacy_type` é o
+ * campo pedido pelo IMVU; `privacy` é o que o restante do radar já usa.
+ * Qualquer sinal explícito de sala pública encerra o alerta.
+ */
+export function isPrivateDetectiveRoom(room) {
+  if (!room?.roomId) return false;
+  const privacy = String(room.privacy_type || room.privacy || "")
+    .trim()
+    .toLowerCase();
+  if (privacy === "public") return false;
+  if (privacy === "private") return true;
+  if (room.isPrivate === true) return true;
+
+  const tipo = classifyRoomType("", room.roomId, privacy, room);
+  return tipo === ROOM_TYPE.MY_ROOM;
+}
+
+function perfilUrl(person) {
+  const key = String(person?.username || person?.cid || "").trim();
+  return key
+    ? `https://www.imvu.com/next/u/${encodeURIComponent(key)}/`
+    : "";
+}
 
 let db = null;
 try {
@@ -109,7 +139,6 @@ export function initDetective({
   tracker,
   guardianBot,
   log = console,
-  gerarFofoca = gerarFofocaPadrao,
 } = {}) {
   if (!tracker || !guardianBot) {
     throw new Error("initDetective requer tracker e guardianBot");
@@ -118,9 +147,22 @@ export function initDetective({
   const watchers = new Map(); // nickLower -> cliente fake do tracker
   const watchInFlight = new Map();
   const lastAlertAt = new Map();
-  const lastParticipantAt = new Map();
   let stopped = false;
   let restoreTimer = null;
+
+  // Join via ChatSession e troca de sala via tracker são o mesmo alerta;
+  // o primeiro que chega reserva a chave e evita mensagem duplicada.
+  function claimAlert(targetCid, roomId) {
+    const key = `${targetCid}:${roomId}`;
+    const at = Date.now();
+    if (at - (lastAlertAt.get(key) || 0) < ALERT_COOLDOWN_MS) return false;
+    lastAlertAt.set(key, at);
+    if (lastAlertAt.size > 500) {
+      const oldest = lastAlertAt.keys().next().value;
+      if (oldest) lastAlertAt.delete(oldest);
+    }
+    return true;
+  }
 
   function makeWatchClient() {
     return {
@@ -224,57 +266,66 @@ export function initDetective({
     }
   }
 
-  function montarRelato({ alvo, room, occupants, targetCid }) {
+  function ownerRoomIsPrivate(roomId) {
+    const info = guardianBot.roomInfoFor?.(String(roomId || ""));
+    if (!info) return false;
+    return isPrivateDetectiveRoom(info);
+  }
+
+  /**
+   * Alerta de entrada em sala privada. Sem link da sala (privada não tem
+   * link acessível); com link do primeiro acompanhante, se houver.
+   */
+  function montarAlertaPrivado({ alvo, room, occupants, targetCid }) {
+    if (!isPrivateDetectiveRoom(room)) return "";
+
     const nome = String(alvo || "O alvo").trim() || "O alvo";
-    if (!room?.roomId) {
-      return `🕵️ ${nome} não está em nenhuma sala agora (ou a localização está oculta).`;
+    const botCid = String(guardianBot.botCid?.() || "");
+    const target = String(targetCid || "");
+    const rawPeople = Array.isArray(occupants) ? occupants : [];
+    const botInside =
+      rawPeople.some(
+        (person) => String(person?.cid || "") === botCid
+      ) || Boolean(guardianBot.isConnected?.(room.roomId));
+    const people = [];
+    const seen = new Set();
+
+    for (const person of rawPeople) {
+      const cid = String(person?.cid || "");
+      if (!cid || cid === botCid || seen.has(cid)) continue;
+      seen.add(cid);
+      people.push({ ...person, cid });
     }
 
-    const tipoKey = classifyRoomType(
-      targetCid,
-      room.roomId,
-      room.privacy,
-      room
-    );
-    const tipo = ROOM_TYPE_LABEL[tipoKey] || "Sala";
-    const botCid = String(guardianBot.botCid?.() || "");
-    const people = Array.isArray(occupants) ? occupants : [];
-    const botInside = people.some((person) => String(person?.cid || "") === botCid);
-    const others = people.filter((person) => {
-      const cid = String(person?.cid || "");
-      return cid && cid !== String(targetCid) && cid !== botCid;
-    });
-    const names = [...new Set(others.map(nomePessoa).filter(Boolean))];
-    const visiblePeople = people.filter(
-      (person) => String(person?.cid || "") !== botCid
-    );
+    const targetInside = people.some((person) => person.cid === target);
+    const companions = people.filter((person) => person.cid !== target);
     const occupancy = Math.max(
       0,
       (Number(room.occupancy) || 0) - (botInside ? 1 : 0)
     );
-    const total = Math.max(visiblePeople.length, occupancy, 1);
-    const situacao = names.length
-      ? `com ${names.slice(0, 8).join(", ")}${
-          names.length > 8 ? ` e mais ${names.length - 8}` : ""
-        }`
-      : total > 1
-        ? "com outras pessoas (ocupantes não visíveis)"
-        : "sozinho(a)";
+    const total = Math.max(
+      people.length + (targetInside ? 0 : 1),
+      occupancy,
+      1
+    );
 
-    const roomName = String(room.name || room.roomId);
-    const linhaSala =
-      tipo === "My Room"
-        ? `🕵️ ${nome} está no My Room${
-            roomName && !/^my\s*room$/i.test(roomName) ? ` (${roomName})` : ""
-          }.`
-        : `🕵️ ${nome} está na sala ${roomName} (${tipo}).`;
-    const linhas = [
-      linhaSala,
-      `👥 ${situacao} · total ${total} pessoa${total === 1 ? "" : "s"}.`,
-    ];
-    const link = room.webLink || room.directLink || "";
-    if (link) linhas.push(`🔗 ${link}`);
-    return linhas.join("\n");
+    if (companions.length) {
+      const companion = companions[0];
+      const companionName =
+        nomePessoa(companion) || `cid ${companion.cid}`;
+      const extra =
+        companions.length > 1 ? ` e mais ${companions.length - 1}` : "";
+      const link = perfilUrl(companion);
+      return `🚨 ALERTA: ${nome} entrou no privado com ${companionName}${extra}.${
+        link ? ` Link do perfil: ${link}` : ""
+      }`;
+    }
+
+    if (total > 1) {
+      return `🚨 ALERTA: ${nome} entrou no privado com outras pessoas.`;
+    }
+
+    return `🚨 ALERTA: ${nome} entrou em uma sala privada sozinho.`;
   }
 
   async function localizarAlvo(profile) {
@@ -343,11 +394,12 @@ export function initDetective({
     return { room, occupants };
   }
 
-  async function relatarAlvo(profile) {
+  async function relatarAlvo(profile, { ownerRoom = "" } = {}) {
+    if (ownerRoom && !ownerRoomIsPrivate(ownerRoom)) return "";
     const { room, occupants } = await localizarAlvo(profile);
     const alvo =
       profile?.displayName || profile?.username || profile?.cid || "O alvo";
-    return montarRelato({
+    return montarAlertaPrivado({
       alvo,
       room,
       occupants,
@@ -356,99 +408,60 @@ export function initDetective({
   }
 
   /**
-   * Eventos do ChatSession do Guardiao (IMQ): alguem entrou, saiu ou mudou
-   * de assento em uma sala do dono. Atualiza o relatorio e mostra o perfil.
+   * Evento de entrada do alvo na sala onde o Guardião está (ChatSession/IMQ).
+   * Só `join`/`user_joined`; `seat`, `moved`, `pose` e saídas são ignorados.
+   * Espera o roster assentar antes de montar o alerta.
    */
-  async function notifyParticipant(roomId, type, profile, extra = {}) {
+  async function notifyParticipant(roomId, type, profile, _extra = {}) {
     try {
       if (!profile?.cid) return;
       if (String(profile.cid) === String(guardianBot.botCid?.() || "")) return;
-      if (!["join", "leave", "seat"].includes(type)) return;
+      if (type !== "join" && type !== "user_joined") return;
 
       const id = String(roomId || "");
       if (!id || !guardianBot.isConnected?.(id)) return;
 
-      const rows = selectByRoom?.all(id) || [];
-      if (!rows.length) return;
-
-      const participants = participantesAoVivo(id);
-      const targetRows =
-        type === "leave"
-          ? rows.filter(
-              (row) => String(row.cid_alvo) === String(profile.cid)
-            )
-          : rows.filter((row) =>
-              participants.some(
-                (person) => String(person.cid) === String(row.cid_alvo)
-              )
-            );
+      // Só interessa se quem entrou é um alvo vigiado nesta sala. Antes o
+      // código alertava qualquer ocupante se houvesse um alvo no roster.
+      const targetRows = (selectByRoom?.all(id) || []).filter(
+        (row) => String(row.cid_alvo) === String(profile.cid)
+      );
       if (!targetRows.length) return;
 
-      const wait = type === "seat" ? 15_000 : 3_000;
-      const cooldownKey = `${type}:${roomId}:${profile.cid}`;
-      const now = Date.now();
-      if (now - (lastParticipantAt.get(cooldownKey) || 0) < wait) return;
-      lastParticipantAt.set(cooldownKey, now);
-      if (lastParticipantAt.size > 500) {
-        const oldest = lastParticipantAt.keys().next().value;
-        if (oldest) lastParticipantAt.delete(oldest);
+      let room =
+        guardianBot.roomInfoFor?.(id) || {
+          roomId: id,
+          name: guardianBot.roomNameFor?.(id) || id,
+          privacy: "",
+        };
+      room = await enriquecerSala(room, id);
+      if (!isPrivateDetectiveRoom(room)) return;
+
+      if (!claimAlert(profile.cid, id)) return;
+
+      // 3–5s: se entrou acompanhado, o roster do IMVU precisa registrar
+      // o segundo participante antes da leitura.
+      await sleep(ROSTER_WAIT_MS);
+      if (stopped || !guardianBot.isConnected?.(id)) return;
+
+      const participants = participantesAoVivo(id);
+      if (!participants.some((person) => String(person.cid) === String(profile.cid))) {
+        return;
       }
 
       const nome =
-        profile.displayName || profile.username || `cid ${profile.cid}`;
-      let eventLine;
-      if (type === "join") eventLine = `🚨 ${nome} entrou na sala!`;
-      else if (type === "leave") eventLine = `👋 ${nome} saiu da sala.`;
-      else
-        eventLine = `👀 ${nome} se moveu na sala${
-          extra.seatNumber ? ` (assento ${extra.seatNumber})` : ""
-        }.`;
-
-      const perfilLinha = profile.profileUrl
-        ? `👤 Perfil de ${nome}: ${profile.profileUrl}`
-        : `👤 ${nome}`;
-
-      let room = {
-        roomId: id,
-        name: guardianBot.roomNameFor?.(id) || id,
-        privacy: "private",
-      };
-      room = await enriquecerSala(room, id);
-
-      // Numa saida o alvo ja nao esta no roster; o relatorio de localizacao
-      // ficaria dizendo que ele ainda esta na sala. O evento de saida basta.
-      const reports =
-        type === "leave"
-          ? []
-          : targetRows.map((row) => {
-              const liveTarget = participants.find(
-                (person) => String(person.cid) === String(row.cid_alvo)
-              );
-              const alvo =
-                liveTarget?.displayName ||
-                liveTarget?.username ||
-                row.nick_alvo ||
-                `cid ${row.cid_alvo}`;
-              return montarRelato({
-                alvo,
-                room,
-                occupants: participants,
-                targetCid: row.cid_alvo,
-              });
-            });
-
-      const text = [
-        eventLine,
-        type === "seat" ? "" : perfilLinha,
-        ...[...new Set(reports)],
-      ]
-        .filter(Boolean)
-        .join("\n\n");
-
-      const rooms = [...new Set(targetRows.map((row) => String(row.sala_do_dono)))];
-      for (const ownerRoom of rooms) {
-        await guardianBot.sendToRoom(ownerRoom, text);
-      }
+        profile.displayName ||
+        profile.username ||
+        targetRows[0]?.nick_alvo ||
+        `cid ${profile.cid}`;
+      const alerta = montarAlertaPrivado({
+        alvo: nome,
+        room,
+        occupants: participants,
+        targetCid: profile.cid,
+      });
+      if (!alerta) return;
+      await guardianBot.sendToRoom(id, alerta);
     } catch (error) {
       log.warn(`[detective] participante falhou: ${error?.message || error}`);
     }
@@ -522,90 +535,66 @@ export function initDetective({
       const rows = selectByCid?.all(targetCid) || [];
       if (!rows.length) return;
 
-      const eligible = rows.filter((row) =>
-        guardianBot.isConnected?.(String(row.sala_do_dono))
-      );
-      if (!eligible.length) return;
-
-      const alertKey = `${targetCid}:${track.room.roomId}`;
-      const last = lastAlertAt.get(alertKey) || 0;
-      if (Date.now() - last < ALERT_COOLDOWN_MS) return;
-      lastAlertAt.set(alertKey, Date.now());
-      if (lastAlertAt.size > 500) {
-        const oldest = lastAlertAt.keys().next().value;
-        if (oldest) lastAlertAt.delete(oldest);
-      }
-
       let targetRoom = track.room;
       const roomId = String(targetRoom.roomId);
-      let roomName = String(targetRoom.name || roomId);
-      const targetName =
-        track.profile?.displayName || track.profile?.username || track.nick || `cid ${targetCid}`;
-
-      // Deixa o tracker popular roster/metadados antes de ler.
-      await sleep(1_500);
-      if (String(track.room?.roomId || "") !== roomId) return;
-
-      let occupants = [];
-      if (typeof tracker.occupantList === "function") {
-        occupants = tracker.occupantList(track) || [];
-      }
-      if (!occupants.length && track.occupants?.size) {
-        occupants = [...track.occupants.values()];
-      }
-      if (!occupants.length) {
-        occupants = (await tracker.api?.roster?.(roomId, 0).catch(() => [])) || [];
-      }
-
-      const live = participantesAoVivo(roomId);
-      occupants = mesclarOcupantes(occupants, live);
-
-      const guardianRoomName = guardianBot.roomNameFor?.(roomId);
-      if (guardianRoomName) {
-        targetRoom = { ...targetRoom, name: targetRoom.name || guardianRoomName };
-      }
+      // Confirma a privacidade com o roomInfo antes de qualquer alerta; o
+      // fallback do tracker pode estar sem metadado.
       targetRoom = await enriquecerSala(targetRoom, roomId);
-      roomName = String(targetRoom.name || roomId);
+      if (!isPrivateDetectiveRoom(targetRoom)) return;
 
-      const botCid = String(guardianBot.botCid?.() || "");
-      const others = occupants
-        .filter(
-          (person) =>
-            String(person?.cid || "") !== targetCid &&
-            String(person?.cid || "") !== botCid
-        )
-        .map(nomePessoa)
-        .filter(Boolean)
-        .slice(0, 5);
+      // Só entrega para dono conectado cuja sala também seja privada.
+      const eligible = rows.filter((row) => {
+        const ownerRoom = String(row.sala_do_dono);
+        return (
+          guardianBot.isConnected?.(ownerRoom) &&
+          ownerRoomIsPrivate(ownerRoom)
+        );
+      });
+      if (!eligible.length) return;
+      if (!claimAlert(targetCid, roomId)) return;
 
-      const tipoKey = classifyRoomType(
-        targetCid,
-        targetRoom.roomId,
-        targetRoom.privacy,
-        targetRoom
-      );
-      const tipo = ROOM_TYPE_LABEL[tipoKey] || "Sala";
-      const privadaFofoca =
-        tipo === "My Room" || tipo === "Privada" || targetRoom.privacy === "private";
-      const relato = montarRelato({
+      const targetName =
+        track.profile?.displayName ||
+        track.profile?.username ||
+        track.nick ||
+        `cid ${targetCid}`;
+
+      // 3–5s para o roster registrar acompanhantes antes da leitura.
+      await sleep(ROSTER_WAIT_MS);
+      if (stopped) return;
+      if (String(track.room?.roomId || "") !== roomId) return;
+      if (!isPrivateDetectiveRoom(targetRoom)) return;
+
+      const fresh =
+        (await tracker.api?.roster?.(roomId, 0).catch(() => [])) || [];
+      const tracked =
+        typeof tracker.occupantList === "function"
+          ? tracker.occupantList(track) || []
+          : [];
+      const live = participantesAoVivo(roomId);
+      let occupants = mesclarOcupantes([...fresh, ...tracked], live);
+      if (!occupants.some((person) => String(person.cid) === targetCid)) {
+        occupants = [
+          {
+            cid: targetCid,
+            username: track.profile?.username || "",
+            displayName: track.profile?.displayName || targetName,
+          },
+          ...occupants,
+        ];
+      }
+
+      const alerta = montarAlertaPrivado({
         alvo: targetName,
         room: targetRoom,
         occupants,
         targetCid,
       });
-
-      const fofoca = await gerarFofoca({
-        alvo: targetName,
-        sala: roomName,
-        privada: privadaFofoca,
-        ocupantes: others,
-        tipo,
-      });
+      if (!alerta) return;
 
       const rooms = [...new Set(eligible.map((row) => String(row.sala_do_dono)))];
       for (const ownerRoom of rooms) {
-        await guardianBot.sendToRoom(ownerRoom, relato);
-        if (fofoca) await guardianBot.sendToRoom(ownerRoom, fofoca);
+        await guardianBot.sendToRoom(ownerRoom, alerta);
       }
     } catch (error) {
       log.warn(`[detective] notify falhou: ${error?.message || error}`);

@@ -1,5 +1,11 @@
 ﻿import { ImvuApi, safeNick } from "./imvu.js";
-import { ImqClient, isLeftAction, isLiveAction, parseRoomId } from "./imq.js";
+import {
+  ImqClient,
+  isLeftAction,
+  isLiveAction,
+  isNoiseEvent,
+  parseRoomId,
+} from "./imq.js";
 import { saveLookHistory } from "./lookHistory.js";
 import {
   findRooms as catvuFind,
@@ -2147,6 +2153,12 @@ export class RadarTracker {
   // ---------------- eventos do IMQ ----------------
 
   onImqEvent(event) {
+    // Assento, pose ou movimento não mudam a sala do alvo nem o roster para
+    // fins de alerta. O filtro principal está no ImqClient; aqui é a segunda
+    // barreira para eventos antigos/reconectados.
+    if (isNoiseEvent(event.action, event.props?.action, event.props?.event)) {
+      return;
+    }
     switch (event.type) {
       case "presence":
         this.onPresence(event);

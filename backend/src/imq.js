@@ -10,8 +10,30 @@ const b64d = (value) => {
   }
 };
 
-const LIVE_ACTIONS = new Set(["updated", "created", "joined"]);
-const LEFT_ACTIONS = new Set(["deleted", "left"]);
+const LIVE_ACTIONS = new Set([
+  "updated",
+  "created",
+  "joined",
+  "added",
+  "user_joined",
+  "user_joined_room",
+  "joined_room",
+]);
+const LEFT_ACTIONS = new Set([
+  "deleted",
+  "left",
+  "removed",
+  "user_left",
+  "user_left_room",
+  "left_room",
+]);
+// Eventos de assento/movimento não são entrada/saída de sala. O Detetive
+// não deve reagir a eles.
+const NOISE_EVENT_RE = /(?:^|[^a-z0-9])(seat|moved|pose)(?:[^a-z0-9]|$)/i;
+
+export function isNoiseEvent(...values) {
+  return values.some((value) => value && NOISE_EVENT_RE.test(String(value)));
+}
 const ROOM_PROP_KEYS = ["room", "room_id", "location", "current_room", "chat_room"];
 // Reconexao agressiva no primeiro erro (3s), com backoff depois.
 const RECONNECT_MS = [3_000, 3_000, 6_000, 12_000, 30_000, 60_000];
@@ -616,6 +638,7 @@ export class ImqClient {
 
   processStateProps(queue, props, extra = {}) {
     const state = props || {};
+    if (isNoiseEvent(state.action, state.event, extra.action, extra.event)) return;
     const info = queueInfo(queue);
     const propRoom = roomIdFromProps(state);
     const stateCid = cidFromProps(state, extra);
@@ -662,6 +685,7 @@ export class ImqClient {
 
   handleStateChange(message) {
     const queue = String(message.queue || "");
+    if (isNoiseEvent(message.action, message.event, message.type)) return;
     const props = {};
     for (const property of message.properties || []) {
       if (!property?.key) continue;
@@ -709,6 +733,17 @@ export class ImqClient {
       }
     }
     if (!Object.keys(props).length) return;
+    if (
+      isNoiseEvent(
+        props.action,
+        props.event,
+        message.action,
+        message.event,
+        mount
+      )
+    ) {
+      return;
+    }
 
     this.emit({ type: "mount", queue, mount, props });
     if (
@@ -771,6 +806,7 @@ export class ImqClient {
     }
     const action = String(payload?.action || "");
     if (!action) return;
+    if (isNoiseEvent(action, payload?.type, payload?.event)) return;
     const objects = Array.isArray(payload?.objects) ? payload.objects : [];
 
     let room = queue.startsWith("inv:/chat/chat-")

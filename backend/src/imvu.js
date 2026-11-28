@@ -1413,6 +1413,7 @@ export class ImvuApi {
       roomId: id,
       name,
       privacy: isPrivate ? "private" : "public",
+      privacy_type: isPrivate ? "private" : "public",
       privacyLabel: isPrivate ? "Privada" : "Pública",
       room_type: String(m.room_type || m.roomType || m.type || ""),
       restricted,

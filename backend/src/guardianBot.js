@@ -177,9 +177,8 @@ class GuardianBot {
       this.onParticipantLeave(room.id, event);
     });
 
-    bot.on("participantUpdate", (participant, changes, room) => {
-      this.onParticipantUpdate(room.id, participant, changes);
-    });
+    // participantUpdate traz outfit/seat; nenhum dos dois é evento de
+    // entrada/saída e o Detetive não deve avisar movimento de assento.
 
     bot.on("roomLeave", (room, reason) => {
       this.onRoomLeave(room.id, reason);
@@ -726,15 +725,6 @@ class GuardianBot {
     );
   }
 
-  onParticipantUpdate(roomId, participant, changes) {
-    if (!Array.isArray(changes) || !changes.includes("seat")) return;
-    const userId = String(participant?.userId || "");
-    if (!userId || userId === this.botCid()) return;
-    this.emitParticipantEvent(roomId, "seat", participant, {
-      seatNumber: Number(participant?.seatNumber) || 0,
-    });
-  }
-
   profileFromParticipant(participant) {
     const user = participant?.user;
     const cid = String(participant?.userId || "");
@@ -898,6 +888,23 @@ class GuardianBot {
         this.bot?.rooms.get(id)?.name ||
         ""
     );
+  }
+
+  roomInfoFor(roomId) {
+    const id = String(roomId || "");
+    const botRoom = this.bot?.rooms.get(id);
+    if (!botRoom) return null;
+    const room = botRoom.room;
+    const privacy = String(room?.privacy || "").toLowerCase();
+    const type = String(room?.type || "");
+    return {
+      roomId: id,
+      name: room?.name || botRoom.name || this.rooms.get(id)?.roomName || "",
+      privacy,
+      privacy_type: String(room?.privacy_type || privacy),
+      type,
+      room_type: type,
+    };
   }
 
   findParticipantRoom(cid) {
