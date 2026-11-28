@@ -49,6 +49,7 @@ imvu-site/
 │  │  ├─ tracker.js      # rastreador de presença
 │  │  ├─ aiEngine.js     # IA do Guardião via Gemini + Tavily
 │  │  ├─ subscriptions.js# assinatura do Guardião no SQLite
+│  │  ├─ detective.js    # Modo Detetive (multi-tenant)
 │  │  └─ guardianBot.js  # bot de companhia (@imvu/client)
 │  ├─ package.json
 │  ├─ .env               # credenciais + portas (NÃO commitar)
@@ -322,6 +323,42 @@ A aba **🛡️ Ferramentas para Sala** substituiu o antigo módulo de música. 
 **Keepalive no Render:** o plano free dorme sem tráfego. Configure um cron externo (cron-job.org, UptimeRobot ou GitHub Actions) para chamar `GET /api/bot/keepalive` a cada 5–10 minutos. O endpoint também renova a presença do bot. O keepalive interno do IMQ (45 s) mantém a conexão viva enquanto o processo estiver acordado.
 
 **Limitações:** o bot precisa de permissão para entrar na sala e o IMVU pode recusar contas Guest novas. Não há áudio, fila de músicas nem comandos `!play`/`!skip`/`!stop` neste módulo.
+
+### Modo Detetive (Fofoca)
+
+A aba **🛡️ Ferramentas para Sala** tem duas seções separadas: **Ativar Guardião (Conversa)** e **🕵️ Modo Detetive (Fofoca)**. O Detetive vigia um nick e manda a fofoca no chat da SUA sala quando o alvo muda de sala.
+
+**Como funciona:**
+
+- O navegador gera um `dono_id` (UUID) e salva em `localStorage` na chave `detetive_dono_id`. O painel só lista os detetives daquele `dono_id`.
+- A tabela `detetives_ativos` (`backend/data/radar.db`) guarda `id`, `dono_id`, `sala_do_dono`, `nick_alvo`, `cid_alvo`, timestamps.
+- A ativação exige que o Guardião esteja conectado na `sala_do_dono`; senão retorna **409**.
+- O backend usa o tracker para vigiar o alvo (cliente fake, sem WebSocket) e reage ao hook de troca de sala.
+- O Detetive pega o roster, remove o alvo e o bot, gera a fofoca via Gemini e envia **apenas** para a sala do dono (`guardianBot.sendToRoom`). Se o bot não estiver nessa sala, não envia.
+- Se o Gemini falhar ou estourar a cota, o alerta usa um fallback dramático (ex.: `🕵️ Alvo entrou no privado com Maria! 👀`).
+
+**Tutorial no site:**
+
+1. Ative o Guardião na sua sala.
+2. Coloque o nick do alvo no Modo Detetive.
+3. Se ele entrar em qualquer sala privada com alguém, o bot avisa no chat da SUA sala.
+
+**Endpoints:**
+
+| Método | Rota | Função |
+|---|---|---|
+| `GET` | `/api/detetive/status?donoId=<uuid>` | lista só os detetives daquele `dono_id` |
+| `POST` | `/api/detetive/ativar` | body `{ "donoId": "...", "salaDoDono": "391509865-1", "nickAlvo": "Maria123" }` |
+| `POST` | `/api/detetive/desativar` | body `{ "donoId": "...", "id": 1 }` |
+
+**Teste de privacidade:**
+
+1. No navegador normal, ative o Guardião e um detetive (ex.: `maria123`). O painel lista o detetive.
+2. Abra o site em uma aba anônima ou outro navegador: o `dono_id` é outro e o painel mostra “Nenhum detetive ativo neste navegador”.
+3. O alerta é enviado só para o chat da sala do dono; não vai para outras salas nem para o painel de outro `dono_id`.
+4. Para ver a fofoca, o alvo precisa mudar de sala; o tracker detecta via IMQ/REST e o bot manda a mensagem no chat do dono.
+
+> No Render free o disco é efêmero: a tabela e o estado do Guardião resetam em deploy/restart. Quando o banco persiste, os watches são restaurados no boot a partir da tabela.
 
 ---
 

@@ -487,6 +487,20 @@ class GuardianBot {
   }
 
   /**
+   * Envia apenas se o bot estiver exatamente na sala informada.
+   * Usado pelo Modo Detetive para nunca vazar alerta para outra sala.
+   */
+  sendToRoom(roomId, text) {
+    if (!this.connected || !this.session || this.session.closed) {
+      return Promise.resolve(false);
+    }
+    if (String(this.roomId) !== String(roomId || "")) {
+      return Promise.resolve(false);
+    }
+    return this.sendChat(text);
+  }
+
+  /**
    * Fila anti-ban: nenhuma mensagem sai antes de 1500 ms da anterior,
    * medida depois do ACK do servidor.
    */

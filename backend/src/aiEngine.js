@@ -468,6 +468,97 @@ export async function gerarResposta(textoUsuario, userId = "anon") {
   );
 }
 
+// ---------------- fofoca do detetive ----------------
+
+const FOFOCA_PROMPT =
+  "Você é o Detetive, um bot fofoqueiro e dramático de uma sala do IMVU. Gere UMA mensagem curta (no máximo 2 frases), engraçada e dramática, avisando que o alvo entrou na sala. Obrigatoriamente destaque se a sala é privada e, se houver outras pessoas, diga com quem o alvo está usando os nomes fornecidos. Exemplo de tom: '🚨 Ele tá no privado com a Maria!'. Use no máximo 2 emojis (🕵️, 👀, 🚨). Não invente nomes de pessoas que não foram fornecidos. Responda apenas com a mensagem, sem explicações.";
+
+const fofocaModels = new Map();
+
+function getFofocaModel(index) {
+  const name = MODEL_CANDIDATES[index];
+  if (!name) return null;
+  const key = `${name}:fofoca`;
+  if (!fofocaModels.has(key)) {
+    fofocaModels.set(
+      key,
+      getClient().getGenerativeModel({
+        model: name,
+        systemInstruction: FOFOCA_PROMPT,
+        generationConfig: {
+          temperature: 1.0,
+          topP: 0.95,
+          maxOutputTokens: 140,
+        },
+      })
+    );
+  }
+  return fofocaModels.get(key);
+}
+
+function sanitizeFofoca(value) {
+  let text = String(value || "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^["'“”]+|["'“”]+$/g, "")
+    .trim();
+  if (!text) return "";
+
+  const sentences = text.match(/[^.!?]+[.!?]+(?:["')\]]+)?/g);
+  if (sentences && sentences.length > 2) {
+    text = sentences.slice(0, 2).join(" ").trim();
+  }
+  if (text.length > 220) text = text.slice(0, 220).trim();
+  return text.replace(/\s+/g, " ").trim();
+}
+
+export async function gerarFofoca({ alvo, sala, privada, ocupantes } = {}) {
+  const nome = String(alvo || "O alvo").trim() || "O alvo";
+  const roomName = String(sala || "uma sala").trim() || "uma sala";
+  const people = Array.isArray(ocupantes)
+    ? ocupantes.map((item) => String(item || "").trim()).filter(Boolean).slice(0, 5)
+    : [];
+  const onde = privada ? "no privado" : `na sala ${roomName}`;
+  const com = people.length ? ` com ${people.join(", ")}` : "";
+  const fallback = `🕵️ ${nome} entrou ${onde}${com}! 👀`;
+
+  if (!isGeminiConfigured()) return fallback;
+
+  const prompt = `Alvo: ${nome}\nSala: ${roomName}\nPrivada: ${
+    privada ? "sim" : "nao"
+  }\nOutras pessoas: ${
+    people.length ? people.join(", ") : "ninguem identificado"
+  }`;
+
+  let lastError = null;
+  for (let index = activeModelIndex; index < MODEL_CANDIDATES.length; index += 1) {
+    try {
+      const model = getFofocaModel(index);
+      if (!model) continue;
+      const result = await sendWithRetry(() => model.generateContent(prompt));
+      const text = sanitizeFofoca(result.response.text?.() || "");
+      if (text) {
+        activeModelIndex = index;
+        return text;
+      }
+    } catch (error) {
+      lastError = error;
+      const message = error?.message || String(error);
+      const modelMissing =
+        /\b404\b|not found|does not exist|not supported|unsupported/i.test(message);
+      if (modelMissing && index + 1 < MODEL_CANDIDATES.length) continue;
+      break;
+    }
+  }
+
+  console.warn(
+    `[ai] fofoca via Gemini indisponivel; usando fallback: ${
+      lastError?.message || "sem resposta"
+    }`
+  );
+  return fallback;
+}
+
 // ---------------- anti-spam ----------------
 
 const COOLDOWN_MS = Math.max(

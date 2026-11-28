@@ -9,6 +9,7 @@ import { RadarTracker } from "./src/tracker.js";
 import { safeNick } from "./src/imvu.js";
 import { pushAvailable, pushPublicKey } from "./src/push.js";
 import { guardianBot } from "./src/guardianBot.js";
+import { initDetective } from "./src/detective.js";
 import { initTelegramBot } from "./src/telegramBot.js";
 import { CinemaService } from "./src/cinema.js";
 import { SITE_URL } from "./src/site.js";
@@ -32,7 +33,17 @@ const tracker = new RadarTracker({
 // Bot do Telegram: le/grava telegram_alvos e envia alertas quando o
 // tracker detecta troca de sala (hook chamado dentro do setRoom).
 const telegram = initTelegramBot({ tracker, log });
-tracker.onRoomChange = (track, previousRoom) => telegram.notifyRoomChange(track, previousRoom);
+
+// Modo Detetive: vigia alvos por dono_id e envia a fofoca apenas para a
+// sala do dono correspondente.
+const detective = initDetective({ tracker, guardianBot, log });
+
+tracker.onRoomChange = (track, previousRoom) => {
+  telegram.notifyRoomChange(track, previousRoom);
+  void detective
+    .notifyRoomChange(track, previousRoom)
+    .catch((error) => log.warn(`[detective] hook falhou: ${error?.message || error}`));
+};
 
 // Modo Cinema: observa o chat classico sem entrar na sala (bot invisivel).
 const cinema = new CinemaService({ tracker, log });
@@ -69,6 +80,7 @@ app.get("/health", (_req, res) => {
     ...tracker.stats(),
     telegram: telegram.stats(),
     cinema: cinema.stats(),
+    detective: detective.stats(),
     now: Date.now(),
   });
 });
@@ -270,6 +282,102 @@ app.post("/api/bot/leave", async (req, res) => {
 // Ping externo (ex.: cron-job.org) para manter o Render acordado 24h.
 app.get("/api/bot/keepalive", keepaliveHandler);
 app.post("/api/bot/keepalive", keepaliveHandler);
+
+// ---------------- Modo Detetive (fofoca multi-tenant) ----------------
+
+app.get("/api/detetive/status", (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const donoId = String(req.query.donoId || "").trim();
+  if (!/^[A-Za-z0-9_-]{8,80}$/.test(donoId)) {
+    res.json({ ok: true, detectives: [] });
+    return;
+  }
+  res.json({ ok: true, detectives: detective.listar(donoId) });
+});
+
+app.post("/api/detetive/ativar", async (req, res) => {
+  const donoId = String(req.body?.donoId || "").trim();
+  const salaDoDono = String(req.body?.salaDoDono || "").trim();
+  const rawNick = String(req.body?.nickAlvo || "").trim();
+  const nick = safeNick(rawNick);
+
+  if (!/^[A-Za-z0-9_-]{8,80}$/.test(donoId)) {
+    res.status(400).json({ ok: false, error: "donoId invalido. Recarregue a pagina." });
+    return;
+  }
+  if (!/^\d+-\d+$/.test(salaDoDono)) {
+    res.status(400).json({ ok: false, error: "Sala do dono invalida." });
+    return;
+  }
+  if (!nick) {
+    res.status(400).json({ ok: false, error: "Digite o nick de quem quer vigiar." });
+    return;
+  }
+
+  const ip = String(req.ip || req.socket.remoteAddress || "unknown");
+  if (!allowBotAction(`detetive:${ip}`, 3_000)) {
+    res.status(429).json({ ok: false, error: "Aguarde alguns segundos antes de ativar outro detetive." });
+    return;
+  }
+
+  if (!guardianBot.connected || String(guardianBot.roomId) !== salaDoDono) {
+    res.status(409).json({
+      ok: false,
+      error: "Ative o Guardiao nessa sala primeiro.",
+    });
+    return;
+  }
+
+  const logged = await tracker.ensureLogin();
+  if (!logged) {
+    res.status(503).json({ ok: false, error: tracker.api.lastError || "login falhou" });
+    return;
+  }
+
+  const profile = await tracker.api.resolve(nick).catch(() => null);
+  if (!profile?.cid) {
+    res.status(404).json({ ok: false, error: "Nick nao encontrado no IMVU." });
+    return;
+  }
+
+  try {
+    const row = await detective.ativar({
+      donoId,
+      salaDoDono,
+      nickAlvo: profile.username || nick,
+      cidAlvo: profile.cid,
+    });
+    const targetName = profile.displayName || profile.username || nick;
+    guardianBot
+      .sendToRoom(
+        salaDoDono,
+        `🕵️ Modo Detetive ativado: vigiando ${targetName}. Quando ele mudar de sala, eu aviso aqui.`
+      )
+      .catch(() => {});
+    res.json({ ok: true, detective: row });
+  } catch (error) {
+    res.status(500).json({ ok: false, error: error?.message || "Falha ao ativar o detetive." });
+  }
+});
+
+app.post("/api/detetive/desativar", (req, res) => {
+  const ip = String(req.ip || req.socket.remoteAddress || "unknown");
+  if (!allowBotAction(`detetive-off:${ip}`, 1_500)) {
+    res.status(429).json({ ok: false, error: "Aguarde um instante para desativar." });
+    return;
+  }
+  const donoId = String(req.body?.donoId || "").trim();
+  const id = Number(req.body?.id);
+  if (!/^[A-Za-z0-9_-]{8,80}$/.test(donoId) || !Number.isInteger(id)) {
+    res.status(400).json({ ok: false, error: "Dados invalidos." });
+    return;
+  }
+  if (!detective.desativar(donoId, id)) {
+    res.status(404).json({ ok: false, error: "Detetive nao encontrado para este navegador." });
+    return;
+  }
+  res.json({ ok: true });
+});
 
 app.get("/api/avatar", async (req, res) => {
   const url = String(req.query.u || "");
@@ -621,6 +729,7 @@ function shutdown(signal) {
   } catch {
     /* ignora */
   }
+  detective.stop();
   tracker.destroy();
   cinema.shutdown();
   telegram.stop();

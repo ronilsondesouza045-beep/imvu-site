@@ -35,14 +35,23 @@
     log: $("#guardianLog"),
     disconnectBtn: $("#guardianDisconnectBtn"),
     error: $("#guardianError"),
+    detectiveForm: $("#detectiveForm"),
+    detectiveNickInput: $("#detectiveNickInput"),
+    detectiveActivateBtn: $("#detectiveActivateBtn"),
+    detectiveError: $("#detectiveError"),
+    detectiveList: $("#detectiveList"),
+    detectiveCount: $("#detectiveCount"),
     toasts: $("#toasts"),
   };
 
   let pollTimer = null;
+  let detectiveTimer = null;
   let joining = false;
+  let detectiveBusy = false;
   let lastStatus = null;
 
   const GUARD_ROOM_KEY = "guarding_room_id";
+  const DONO_KEY = "detetive_dono_id";
   const ROOM_ID = /^\d+-\d+$/;
 
   function readGuardRoom() {
@@ -366,6 +375,206 @@
     }
   }
 
+  function ensureDonoId() {
+    try {
+      const current = String(localStorage.getItem(DONO_KEY) || "").trim();
+      if (/^[A-Za-z0-9_-]{8,80}$/.test(current)) return current;
+
+      const id =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `dono-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+      localStorage.setItem(DONO_KEY, id);
+      return id;
+    } catch {
+      return "";
+    }
+  }
+
+  function setDetectiveError(message) {
+    if (!els.detectiveError) return;
+    if (!message) {
+      els.detectiveError.classList.add("hidden");
+      els.detectiveError.textContent = "";
+      return;
+    }
+    els.detectiveError.textContent = message;
+    els.detectiveError.classList.remove("hidden");
+  }
+
+  function renderDetectives(detectives) {
+    if (!els.detectiveList) return;
+    const list = Array.isArray(detectives) ? detectives : [];
+
+    if (els.detectiveCount) {
+      els.detectiveCount.textContent = String(list.length);
+      els.detectiveCount.classList.toggle("hidden", list.length === 0);
+    }
+
+    if (!list.length) {
+      const empty = document.createElement("p");
+      empty.className = "detective-empty";
+      empty.textContent = "Nenhum detetive ativo neste navegador.";
+      els.detectiveList.replaceChildren(empty);
+      return;
+    }
+
+    const rows = list.map((item) => {
+      const row = document.createElement("div");
+      row.className = "detective-item";
+
+      const info = document.createElement("div");
+      info.className = "detective-item-info";
+      const nick = document.createElement("strong");
+      nick.textContent = item.nick_alvo || "Alvo";
+      const room = document.createElement("span");
+      room.textContent = `Sala ${item.sala_do_dono || "—"}`;
+      info.append(nick, room);
+
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn-ghost detective-remove";
+      button.textContent = "Desativar";
+      button.addEventListener("click", () => deactivateDetective(item.id, button));
+
+      row.append(info, button);
+      return row;
+    });
+
+    els.detectiveList.replaceChildren(...rows);
+  }
+
+  async function fetchDetectives({ silent = false } = {}) {
+    const donoId = ensureDonoId();
+    if (!donoId) {
+      renderDetectives([]);
+      return [];
+    }
+    try {
+      const response = await fetch(
+        `${HTTP_BASE}/api/detetive/status?donoId=${encodeURIComponent(donoId)}`,
+        { cache: "no-store" }
+      );
+      const json = await response.json().catch(() => null);
+      if (!response.ok || !json?.ok) {
+        throw new Error(json?.error || `HTTP ${response.status}`);
+      }
+      const list = Array.isArray(json.detectives) ? json.detectives : [];
+      renderDetectives(list);
+      return list;
+    } catch (error) {
+      if (!silent) {
+        setDetectiveError(
+          `Não consegui carregar seus detetives: ${error?.message || error}`
+        );
+      }
+      return [];
+    }
+  }
+
+  async function activateDetective(event) {
+    event?.preventDefault?.();
+    if (detectiveBusy) return;
+
+    const nick = String(els.detectiveNickInput?.value || "")
+      .replace(/^@+/, "")
+      .trim()
+      .slice(0, 64);
+    if (!nick) {
+      setDetectiveError("Digite o nick de quem você quer vigiar.");
+      els.detectiveNickInput?.focus();
+      return;
+    }
+
+    const donoId = ensureDonoId();
+    if (!donoId) {
+      setDetectiveError("Não consegui gerar seu ID de privacidade. Verifique o localStorage.");
+      return;
+    }
+
+    const sala = readGuardRoom();
+    if (!sala) {
+      setDetectiveError("Ative o Guardião na sua sala primeiro.");
+      return;
+    }
+
+    detectiveBusy = true;
+    if (els.detectiveActivateBtn) {
+      els.detectiveActivateBtn.disabled = true;
+      els.detectiveActivateBtn.textContent = "Ativando...";
+    }
+    setDetectiveError("");
+
+    try {
+      const response = await fetch(`${HTTP_BASE}/api/detetive/ativar`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ donoId, salaDoDono: sala, nickAlvo: nick }),
+      });
+      const json = await response.json().catch(() => null);
+      if (!response.ok || !json?.ok) {
+        throw new Error(json?.error || `Falha ao ativar (HTTP ${response.status})`);
+      }
+      if (els.detectiveNickInput) els.detectiveNickInput.value = "";
+      await fetchDetectives({ silent: true });
+      guardianToast(
+        "Detetive ativado",
+        `Vigiando ${json.detective?.nick_alvo || nick}.`,
+        "success"
+      );
+    } catch (error) {
+      const message = error?.message || String(error);
+      setDetectiveError(message);
+      guardianToast("Falha no Detetive", message, "danger");
+    } finally {
+      detectiveBusy = false;
+      if (els.detectiveActivateBtn) {
+        els.detectiveActivateBtn.disabled = false;
+        els.detectiveActivateBtn.textContent = "Ativar Detetive";
+      }
+    }
+  }
+
+  async function deactivateDetective(id, button) {
+    if (detectiveBusy) return;
+    const donoId = ensureDonoId();
+    if (!donoId) {
+      setDetectiveError("ID de privacidade indisponível neste navegador.");
+      return;
+    }
+
+    detectiveBusy = true;
+    if (button) {
+      button.disabled = true;
+      button.textContent = "Removendo...";
+    }
+    setDetectiveError("");
+
+    try {
+      const response = await fetch(`${HTTP_BASE}/api/detetive/desativar`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ donoId, id }),
+      });
+      const json = await response.json().catch(() => null);
+      if (!response.ok || !json?.ok) {
+        throw new Error(json?.error || `Falha ao desativar (HTTP ${response.status})`);
+      }
+      await fetchDetectives({ silent: true });
+      guardianToast("Detetive desativado", "O alvo não está mais sendo vigiado.", "info");
+    } catch (error) {
+      const message = error?.message || String(error);
+      setDetectiveError(message);
+      guardianToast("Falha ao desativar", message, "danger");
+      if (button) {
+        button.disabled = false;
+        button.textContent = "Desativar";
+      }
+    } finally {
+      detectiveBusy = false;
+    }
+  }
+
   function setView(view) {
     const isGuardian = view === "guardian";
     const isLook = view === "look";
@@ -383,6 +592,7 @@
     if (isGuardian) {
       document.title = "Guardião de Sala — IMVU Radar";
       fetchStatus({ silent: true });
+      fetchDetectives({ silent: true });
     } else if (isLook) {
       document.title = "Extrator de Look — IMVU Radar";
     } else {
@@ -395,6 +605,7 @@
   els.tabLook?.addEventListener("click", () => setView("look"));
   els.form?.addEventListener("submit", activateGuardian);
   els.disconnectBtn?.addEventListener("click", deactivateGuardian);
+  els.detectiveForm?.addEventListener("submit", activateDetective);
 
   const savedRoom = readGuardRoom();
   if (savedRoom) {
@@ -414,11 +625,16 @@
   }
 
   fetchStatus({ silent: true });
+  fetchDetectives({ silent: true });
   pollTimer = setInterval(() => {
     if (document.body.dataset.view === "guardian") fetchStatus({ silent: true });
   }, 5_000);
+  detectiveTimer = setInterval(() => {
+    if (document.body.dataset.view === "guardian") fetchDetectives({ silent: true });
+  }, 15_000);
 
   window.addEventListener("beforeunload", () => {
     if (pollTimer) clearInterval(pollTimer);
+    if (detectiveTimer) clearInterval(detectiveTimer);
   });
 })();

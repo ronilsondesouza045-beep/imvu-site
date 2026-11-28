@@ -241,115 +241,223 @@
           <span class="eyebrow">🛡️ Ferramentas para Sala · IMVU</span>
           <h1 class="font-display">Guardião de Sala.</h1>
           <p>
-            Um companheiro que fica online 24/7 na sua sala, dá boas-vindas a quem chega e
-            conversa com os visitantes usando uma IA local — sem APIs pagas.
+            Um companheiro que fica online 24/7 na sua sala, conversa com os visitantes usando a
+            IA do Gemini e agora também investiga a fofoca da sala no Modo Detetive.
           </p>
         </section>
 
-        <section id="guardianToolsGrid" class="grid gap-4 lg:grid-cols-[1.1fr_.9fr]">
-          <article class="card p-5">
-            <div class="flex items-start justify-between gap-3">
-              <div class="eyebrow-sm">Ativar Guardião de Sala</div>
-              <span class="tag tag-private">24h</span>
-            </div>
-            <h2 class="font-display mt-2 text-2xl font-semibold">Bot de Companhia</h2>
-            <p class="mt-2 text-sm leading-relaxed text-slate-400">
-              O Guardião entra na sala, monitora o chat e mantém a conversa com os visitantes.
-              Use o ID da sua sala do IMVU.
+        <section class="guardian-section">
+          <div class="guardian-section-head">
+            <span class="eyebrow">Conversa</span>
+            <h2 class="font-display">Ativar Guardião (Conversa)</h2>
+            <p>
+              O bot entra na sua sala, responde a qualquer assunto, tem memória curta e usa a busca
+              na internet quando você pede algo atual.
             </p>
+          </div>
 
-            <form id="guardianForm" class="mt-5" novalidate>
-              <label for="guardianRoomInput" class="guardian-label">Digite o ID da sua Sala do IMVU</label>
-              <div class="guardian-input-row">
-                <input
-                  id="guardianRoomInput"
-                  class="guardian-input"
-                  type="text"
-                  placeholder="ex: 391509865-1"
-                  autocomplete="off"
-                  spellcheck="false"
-                  maxlength="32"
-                  aria-label="ID da sua sala do IMVU"
-                />
-                <button id="guardianJoinBtn" class="btn-primary" type="submit">Ativar Guardião 24h</button>
+          <section id="guardianToolsGrid" class="grid gap-4 lg:grid-cols-[1.1fr_.9fr]">
+            <article class="card p-5">
+              <div class="flex items-start justify-between gap-3">
+                <div class="eyebrow-sm">Ativar Guardião de Sala</div>
+                <span class="tag tag-private">24h</span>
               </div>
-            </form>
+              <h2 class="font-display mt-2 text-2xl font-semibold">Bot de Companhia</h2>
+              <p class="mt-2 text-sm leading-relaxed text-slate-400">
+                O Guardião entra na sala, monitora o chat e mantém a conversa com os visitantes.
+                Use o ID da sua sala do IMVU.
+              </p>
 
-            <p class="guardian-note">
-              🛡️ O Guardião dará boas-vindas aos visitantes e conversará com eles automaticamente.
-              Ele respeita um intervalo de 5s por pessoa para evitar flood no IMVU.
+              <form id="guardianForm" class="mt-5" novalidate>
+                <label for="guardianRoomInput" class="guardian-label">Digite o ID da sua Sala do IMVU</label>
+                <div class="guardian-input-row">
+                  <input
+                    id="guardianRoomInput"
+                    class="guardian-input"
+                    type="text"
+                    placeholder="ex: 391509865-1"
+                    autocomplete="off"
+                    spellcheck="false"
+                    maxlength="32"
+                    aria-label="ID da sua sala do IMVU"
+                  />
+                  <button id="guardianJoinBtn" class="btn-primary" type="submit">Ativar Guardião 24h</button>
+                </div>
+              </form>
+
+              <p class="guardian-note">
+                🛡️ O Guardião dará boas-vindas aos visitantes e conversará com eles automaticamente.
+                Ele respeita um intervalo de 5s por pessoa para evitar flood no IMVU.
+              </p>
+            </article>
+
+            <article id="guardianStatusCard" class="card p-5 hidden">
+              <div class="flex items-center justify-between gap-3">
+                <div class="eyebrow-sm">Status do Guardião</div>
+                <div id="guardianStatus" class="room-status status-idle">
+                  <span class="dot"></span>
+                  <span id="guardianStatusText">Desconectado</span>
+                </div>
+              </div>
+
+              <div id="guardianEmpty" class="guardian-empty">
+                <div class="room-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none">
+                    <path
+                      d="M12 3 5 6v5c0 4.2 2.9 7.6 7 9 4.1-1.4 7-4.8 7-9V6l-7-3Z"
+                      stroke="currentColor"
+                      stroke-width="1.6"
+                      stroke-linejoin="round"
+                    />
+                    <path
+                      d="m9.5 12 1.8 1.8 3.4-3.6"
+                      stroke="currentColor"
+                      stroke-width="1.6"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                </div>
+                <p id="guardianEmptyTitle" class="font-display mt-4 text-base font-semibold text-slate-300">
+                  Guardião fora da sala
+                </p>
+                <p id="guardianEmptyText" class="mx-auto mt-1 max-w-xs text-xs leading-relaxed text-slate-500">
+                  Informe o ID da sua sala para ativar o Guardião 24h.
+                </p>
+              </div>
+
+              <div id="guardianContent" class="hidden">
+                <div class="guardian-kv">
+                  <span>Sala</span>
+                  <strong id="guardianRoomName">—</strong>
+                </div>
+                <div class="guardian-kv">
+                  <span>ID</span>
+                  <code id="guardianRoomId">—</code>
+                </div>
+                <div class="guardian-stats">
+                  <div class="guardian-stat">
+                    <span>Boas-vindas</span>
+                    <strong id="guardianWelcomes">0</strong>
+                  </div>
+                  <div class="guardian-stat">
+                    <span>Respostas</span>
+                    <strong id="guardianReplies">0</strong>
+                  </div>
+                  <div class="guardian-stat">
+                    <span>Assinatura</span>
+                    <strong id="guardianSubscription">—</strong>
+                  </div>
+                </div>
+                <div class="guardian-log">
+                  <div class="eyebrow-sm">Atividade recente</div>
+                  <div id="guardianLog" class="guardian-log-list">Nenhuma atividade ainda.</div>
+                </div>
+                <button id="guardianDisconnectBtn" class="btn-ghost mt-4 w-full hidden" type="button">
+                  Desligar Guardião
+                </button>
+              </div>
+
+              <div id="guardianError" class="guardian-error hidden"></div>
+            </article>
+          </section>
+        </section>
+
+        <section class="guardian-section">
+          <div class="guardian-section-head">
+            <span class="eyebrow">Fofoca</span>
+            <h2 class="font-display">🕵️ Modo Detetive (Fofoca)</h2>
+            <p>
+              Escolha um nick para vigiar. Se ele mudar de sala, o Guardião manda a fofoca no chat
+              da SUA sala — e só você vê o painel deste navegador.
             </p>
-          </article>
+          </div>
 
-          <article id="guardianStatusCard" class="card p-5 hidden">
-            <div class="flex items-center justify-between gap-3">
-              <div class="eyebrow-sm">Status do Guardião</div>
-              <div id="guardianStatus" class="room-status status-idle">
-                <span class="dot"></span>
-                <span id="guardianStatusText">Desconectado</span>
+          <div class="grid gap-4 lg:grid-cols-[1.1fr_.9fr]">
+            <article class="card p-5">
+              <div class="flex items-start justify-between gap-3">
+                <div class="eyebrow-sm">Ativar Detetive</div>
+                <span class="tag tag-private">Fofoca</span>
               </div>
-            </div>
-
-            <div id="guardianEmpty" class="guardian-empty">
-              <div class="room-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none">
-                  <path
-                    d="M12 3 5 6v5c0 4.2 2.9 7.6 7 9 4.1-1.4 7-4.8 7-9V6l-7-3Z"
-                    stroke="currentColor"
-                    stroke-width="1.6"
-                    stroke-linejoin="round"
-                  />
-                  <path
-                    d="m9.5 12 1.8 1.8 3.4-3.6"
-                    stroke="currentColor"
-                    stroke-width="1.6"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  />
-                </svg>
-              </div>
-              <p id="guardianEmptyTitle" class="font-display mt-4 text-base font-semibold text-slate-300">
-                Guardião fora da sala
+              <h3 class="font-display mt-2 text-xl font-semibold">Vigiar um nick</h3>
+              <p class="mt-2 text-sm leading-relaxed text-slate-400">
+                O Detetive usa o Guardião que já está na sua sala para te avisar quando o alvo
+                entrar em uma sala privada com alguém.
               </p>
-              <p id="guardianEmptyText" class="mx-auto mt-1 max-w-xs text-xs leading-relaxed text-slate-500">
-                Informe o ID da sua sala para ativar o Guardião 24h.
+
+              <form id="detectiveForm" class="mt-5" novalidate>
+                <label for="detectiveNickInput" class="guardian-label">Digite o nick de quem você quer vigiar</label>
+                <div class="guardian-input-row">
+                  <input
+                    id="detectiveNickInput"
+                    class="guardian-input"
+                    type="text"
+                    placeholder="ex: Maria123"
+                    autocomplete="off"
+                    spellcheck="false"
+                    maxlength="64"
+                    aria-label="Nick do alvo que você quer vigiar"
+                  />
+                  <button id="detectiveActivateBtn" class="btn-primary" type="submit">Ativar Detetive</button>
+                </div>
+              </form>
+
+              <p class="guardian-note">
+                🕵️ O alerta é enviado só no chat da SUA sala. O painel abaixo mostra apenas os
+                detetives deste navegador; outra pessoa não vê os seus.
               </p>
-            </div>
 
-            <div id="guardianContent" class="hidden">
-              <div class="guardian-kv">
-                <span>Sala</span>
-                <strong id="guardianRoomName">—</strong>
-              </div>
-              <div class="guardian-kv">
-                <span>ID</span>
-                <code id="guardianRoomId">—</code>
-              </div>
-              <div class="guardian-stats">
-                <div class="guardian-stat">
-                  <span>Boas-vindas</span>
-                  <strong id="guardianWelcomes">0</strong>
-                </div>
-                <div class="guardian-stat">
-                  <span>Respostas</span>
-                  <strong id="guardianReplies">0</strong>
-                </div>
-                <div class="guardian-stat">
-                  <span>Assinatura</span>
-                  <strong id="guardianSubscription">—</strong>
-                </div>
-              </div>
-              <div class="guardian-log">
-                <div class="eyebrow-sm">Atividade recente</div>
-                <div id="guardianLog" class="guardian-log-list">Nenhuma atividade ainda.</div>
-              </div>
-              <button id="guardianDisconnectBtn" class="btn-ghost mt-4 w-full hidden" type="button">
-                Desligar Guardião
-              </button>
-            </div>
+              <div id="detectiveError" class="guardian-error hidden"></div>
 
-            <div id="guardianError" class="guardian-error hidden"></div>
-          </article>
+              <div class="detective-list-head">
+                <div class="eyebrow-sm">Seus detetives ativos</div>
+                <span id="detectiveCount" class="count-pill hidden">0</span>
+              </div>
+              <div id="detectiveList" class="detective-list">
+                <p class="detective-empty">Nenhum detetive ativo neste navegador.</p>
+              </div>
+            </article>
+
+            <article class="card p-5 detective-tutorial">
+              <div class="flex items-center justify-between gap-3">
+                <div class="eyebrow-sm">Como usar</div>
+                <span class="tag tag-private">Tutorial</span>
+              </div>
+              <h3 class="font-display mt-2 text-xl font-semibold">Tutorial do Detetive</h3>
+              <p class="mt-2 text-sm leading-relaxed text-slate-400">
+                Três passos para receber a fofoca no lugar certo.
+              </p>
+
+              <ol class="detective-steps">
+                <li class="detective-step">
+                  <span class="detective-step-num">1</span>
+                  <div>
+                    <strong>Ative o Guardião</strong>
+                    <p>Na sua sala, para o bot entrar e ficar online.</p>
+                  </div>
+                </li>
+                <li class="detective-step">
+                  <span class="detective-step-num">2</span>
+                  <div>
+                    <strong>Coloque o nick do alvo</strong>
+                    <p>No campo do Modo Detetive e clique em Ativar Detetive.</p>
+                  </div>
+                </li>
+                <li class="detective-step">
+                  <span class="detective-step-num">3</span>
+                  <div>
+                    <strong>Se ele entrar em qualquer sala privada com alguém</strong>
+                    <p>O bot vai te avisar no chat da SUA sala!</p>
+                  </div>
+                </li>
+              </ol>
+
+              <p class="detective-tip">
+                💡 Cada navegador tem um <code>dono_id</code> próprio. Abrir em outro computador ou
+                aba anônima cria um painel vazio — seus detetives continuam privados.
+              </p>
+            </article>
+          </div>
         </section>
       </div>
 
