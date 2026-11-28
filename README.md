@@ -287,7 +287,8 @@ A aba **🛡️ Ferramentas para Sala** substituiu o antigo módulo de música. 
 
 **O que ele faz:**
 
-- Dá boas-vindas a cada pessoa que entra: `👋 Bem-vindo(a), [Nick]! Pode perguntar qualquer coisa — tô aqui pra conversar.`
+- Dá boas-vindas a cada pessoa que entra e avisa: `Se quiser conversar, me chame por [nome do bot] ou Guardião e diga o assunto.`
+- **Só responde quando é chamado pelo nome:** a mensagem precisa mencionar o login/display do bot (ex.: `tropinha1` ou `tropinha`) ou `Guardião` e trazer um assunto. Conversas paralelas da sala são ignoradas.
 - Responde a **qualquer assunto** no chat: conhecimento geral, tecnologia, matemática, conselhos, piadas, histórias e atualidades. Não fica preso a assuntos da sala.
 - **Memória curta:** guarda as últimas **5 interações** por usuário (10 mensagens) para manter o contexto. A memória é em RAM; zera quando o backend reinicia.
 - **Function Calling + Tavily:** quando o usuário pede algo atual (notícias, preços, promoções do IMVU, "pesquise"), o Gemini chama `pesquisar_na_internet`; o backend consulta a Tavily e devolve os **3 principais resultados** para o modelo formular a resposta.
@@ -304,7 +305,7 @@ A aba **🛡️ Ferramentas para Sala** substituiu o antigo módulo de música. 
 
 1. Abra o site e clique na aba **🛡️ Ferramentas para Sala**.
 2. Cole o ID da sua sala do IMVU (ex.: `391509865-1`) e clique em **Ativar Guardião 24h**. O site envia `POST /api/bot/join` com `{ "roomId": "...", "modo": "guardiao" }`.
-3. Entre na sala com sua conta e mande **"Oi"**, **"faz uma piada"** ou **"pesquise sobre as promoções do IMVU"**. O Guardião deve responder em alguns segundos (a busca na internet pode levar um pouco mais).
+3. Para conversar, chame pelo nome: **"tropinha1, faz uma piada"** ou **"Guardião, pesquise sobre as promoções do IMVU"**. Mensagens sem o nome do bot são ignoradas. O Guardião responde em alguns segundos (a busca na internet pode levar um pouco mais).
 4. Para parar, clique em **Desligar Guardião** (ou chame `POST /api/bot/leave`).
 
 **Privacidade do status:** ao ativar, o navegador salva a sala em `localStorage` com a chave `guarding_room_id`. O painel **Status do Guardião** só aparece nesse navegador e só consulta aquela sala. Em outro computador ou aba anônima, o painel fica oculto e apenas o formulário de ativação aparece.

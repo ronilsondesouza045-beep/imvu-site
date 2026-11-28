@@ -72,6 +72,7 @@ class GuardianBot {
     this.sendChain = Promise.resolve();
     this.pendingSends = 0;
     this.username = "";
+    this.botDisplayName = "";
     this.rejoinTimer = null;
     this.rejoinAttempts = 0;
     this.watchdog = null;
@@ -103,6 +104,40 @@ class GuardianBot {
 
   botCid() {
     return String(this.client?.rest?.cid || "");
+  }
+
+  botNames() {
+    const names = [this.username, "Guardião", "Guardiao"];
+    if (this.username) names.push(this.username.replace(/\d+$/, ""));
+    const self = this.session?.participant?.(this.botCid());
+    names.push(self?.user?.displayName, self?.user?.username, this.botDisplayName);
+    return [...new Set(names.map(clean).filter(Boolean))];
+  }
+
+  mentionName() {
+    return clean(this.username) || clean(this.botDisplayName) || "Guardião";
+  }
+
+  isAddressed(text) {
+    const normalized = String(text || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase();
+    if (!normalized) return false;
+
+    return this.botNames().some((name) => {
+      const normalizedName = String(name || "")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()
+        .trim();
+      if (!normalizedName) return false;
+      const escaped = normalizedName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      return new RegExp(
+        `(^|[^a-z0-9_])${escaped}([^a-z0-9_]|$)`,
+        "i"
+      ).test(normalized);
+    });
   }
 
   async ensureClient() {
@@ -236,6 +271,10 @@ class GuardianBot {
       this.attachSession(session);
       this.session = session;
       this.connected = true;
+      const self = session.participant?.(this.botCid());
+      this.botDisplayName = clean(
+        self?.user?.displayName || self?.user?.username || ""
+      );
       this.armed = true;
       this.roomId = id;
       this.roomName = room.name || id;
@@ -259,8 +298,9 @@ class GuardianBot {
         }`
       );
       this.pushEvent("connect", `🛡️ Guardiao entrou na sala ${this.roomName}`);
+      const mention = this.mentionName();
       await this.sendChat(
-        "🛡️ Guardião ativo! Pode perguntar qualquer coisa — tô aqui pra conversar."
+        `🛡️ Guardião ativo! Para conversar comigo, me chame pelo nome (${mention} ou Guardião) e diga o assunto. Ex: "${mention}, me conta uma piada".`
       );
       return this.status();
     } catch (error) {
@@ -402,8 +442,9 @@ class GuardianBot {
         this.welcomeCount += 1;
         this.lastWelcomeAt = Date.now();
         this.pushEvent("welcome", `👋 ${name} entrou na sala`);
+        const mention = this.mentionName();
         return this.sendChat(
-          `👋 Bem-vindo(a), ${name}! Pode perguntar qualquer coisa — tô aqui pra conversar.`
+          `👋 Bem-vindo(a), ${name}! Se quiser conversar, me chame por ${mention} ou Guardião e diga o assunto.`
         );
       })
       .catch(() => {});
@@ -418,6 +459,7 @@ class GuardianBot {
 
     const userId = String(message.userId || "");
     if (!userId || userId === this.botCid()) return;
+    if (!this.isAddressed(text)) return;
     if (!podeResponder(userId)) return;
 
     if (!isSubscriptionActive(this.roomId)) {
