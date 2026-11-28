@@ -42,7 +42,7 @@
       - key: GEMINI_API_KEY
         sync: false
       - key: GEMINI_MODEL
-        value: "gemini-1.5-flash"
+        value: "gemini-flash-lite-latest"
       - key: TELEGRAM_TOKEN
         sync: false
       - key: MAX_TELEGRAM_ALVOS

@@ -141,7 +141,7 @@ GUARDIAN_COOLDOWN_MS=5000
 GUARDIAN_TRIAL_HOURS=720
 # IA do Guardião (Google AI Studio)
 GEMINI_API_KEY=sua_chave_gemini
-GEMINI_MODEL=gemini-1.5-flash
+GEMINI_MODEL=gemini-flash-lite-latest
 ```
 
 | Variável | Para que serve |
@@ -153,7 +153,7 @@ GEMINI_MODEL=gemini-1.5-flash
 | `GUARDIAN_COOLDOWN_MS` | intervalo mínimo entre respostas para a mesma pessoa (padrão 5000 ms) |
 | `GUARDIAN_TRIAL_HOURS` | duração da ativação/renovação da assinatura da sala (padrão 720 h) |
 | `GEMINI_API_KEY` | chave do Google AI Studio usada pelo cérebro do Guardião |
-| `GEMINI_MODEL` | modelo Gemini (padrão `gemini-1.5-flash`; há fallback para 2.0/2.5 se o modelo não existir) |
+| `GEMINI_MODEL` | modelo Gemini (padrão `gemini-flash-lite-latest`, rápido e gratuito; 1.5/2.5 foram aposentados e o 3.8 full pode ficar em 503 de alta demanda — há fallback para `gemini-3.5-flash-lite` e `gemini-3.8-flash`) |
 | `CORS_ORIGIN` | `*` ou lista de origens separadas por vírgula |
 | `MAX_WATCHERS` | limite de navegadores vigiando ao mesmo tempo |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | chaves Web Push (gere com `npx web-push generate-vapid-keys --json`) |

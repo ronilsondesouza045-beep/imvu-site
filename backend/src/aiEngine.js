@@ -12,22 +12,19 @@ import { GoogleGenerativeAI } from "@google/generative-ai";
 const SYSTEM_PROMPT =
   "Você é o Guardião, um bot de companhia em uma sala do IMVU. Seu objetivo é conversar de forma natural, amigável, humana e curta (máximo 2 frases). Dê boas-vindas a novos visitantes. Nunca diga que é uma inteligência artificial, aja como um amigo.";
 
-const DEFAULT_MODEL = "gemini-1.5-flash";
+const DEFAULT_MODEL = "gemini-flash-lite-latest";
+const FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
 const REQUEST_TIMEOUT_MS = Math.max(
   5_000,
   Number(process.env.GEMINI_TIMEOUT_MS) || 15_000
 );
+const MAX_TRANSIENT_ATTEMPTS = 2;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const apiKey = String(process.env.GEMINI_API_KEY || "").trim();
 const configuredModel = String(process.env.GEMINI_MODEL || "").trim();
 const MODEL_CANDIDATES = [
-  ...new Set(
-    [
-      configuredModel || DEFAULT_MODEL,
-      "gemini-2.0-flash",
-      "gemini-2.5-flash",
-    ].filter(Boolean)
-  ),
+  ...new Set([configuredModel || DEFAULT_MODEL, ...FALLBACK_MODELS].filter(Boolean)),
 ];
 
 const isPlaceholderKey =
@@ -106,7 +103,7 @@ function sanitizeReply(value) {
     text = lastStop > 60 ? cut.slice(0, lastStop + 1).trim() : cut.trim();
   }
 
-  return text;
+  return text.replace(/\s+/g, " ").trim();
 }
 
 /**
@@ -136,28 +133,57 @@ export async function gerarResposta(textoUsuario) {
   for (let index = activeModelIndex; index < MODEL_CANDIDATES.length; index += 1) {
     const model = getModel(index);
     if (!model) continue;
-    try {
-      const result = await withTimeout(
-        model.generateContent(texto),
-        REQUEST_TIMEOUT_MS
-      );
-      const reply = sanitizeReply(result?.response?.text?.() || "");
-      if (!reply) return "";
-      activeModelIndex = index;
-      return reply;
-    } catch (error) {
-      lastError = error;
-      const message = error?.message || String(error);
-      const modelMissing =
-        /\b404\b|not found|does not exist|not supported|unsupported/i.test(message);
-      if (modelMissing && index + 1 < MODEL_CANDIDATES.length) {
-        console.warn(
-          `[ai] modelo ${MODEL_CANDIDATES[index]} indisponivel; tentando ${MODEL_CANDIDATES[index + 1]}`
+
+    for (let attempt = 1; attempt <= MAX_TRANSIENT_ATTEMPTS; attempt += 1) {
+      try {
+        const result = await withTimeout(
+          model.generateContent(texto),
+          REQUEST_TIMEOUT_MS
         );
-        continue;
+        const reply = sanitizeReply(result?.response?.text?.() || "");
+        if (!reply) return "";
+        activeModelIndex = index;
+        return reply;
+      } catch (error) {
+        lastError = error;
+        const message = error?.message || String(error);
+        const modelMissing =
+          /\b404\b|not found|does not exist|not supported|unsupported/i.test(message);
+
+        if (modelMissing) {
+          if (index + 1 < MODEL_CANDIDATES.length) {
+            console.warn(
+              `[ai] modelo ${MODEL_CANDIDATES[index]} indisponivel; tentando ${MODEL_CANDIDATES[index + 1]}`
+            );
+            break;
+          }
+          continue;
+        }
+
+        const transient =
+          /\b429\b|\b503\b|high demand|unavailable|overloaded|resource exhausted|rate limit|timeout/i.test(
+            message
+          );
+        if (transient) {
+          if (attempt < MAX_TRANSIENT_ATTEMPTS) {
+            const delay = 900 * attempt;
+            console.warn(
+              `[ai] ${MODEL_CANDIDATES[index]} indisponivel agora; nova tentativa em ${delay}ms`
+            );
+            await sleep(delay);
+            continue;
+          }
+          if (index + 1 < MODEL_CANDIDATES.length) {
+            console.warn(
+              `[ai] ${MODEL_CANDIDATES[index]} continua indisponivel; tentando ${MODEL_CANDIDATES[index + 1]}`
+            );
+            break;
+          }
+        }
+
+        console.warn(`[ai] Gemini falhou (${MODEL_CANDIDATES[index]}): ${message}`);
+        throw new Error(`Gemini indisponivel: ${message}`);
       }
-      console.warn(`[ai] Gemini falhou (${MODEL_CANDIDATES[index]}): ${message}`);
-      break;
     }
   }
 
