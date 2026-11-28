@@ -6,6 +6,7 @@ import {
   registrarResposta,
   COOLDOWN_MS,
   isGeminiConfigured,
+  isTavilyConfigured,
   geminiModelName,
 } from "./aiEngine.js";
 import {
@@ -430,7 +431,7 @@ class GuardianBot {
     // seguidas da mesma pessoa não gerarem duas requisições concorrentes.
     registrarResposta(userId);
 
-    const resposta = await gerarResposta(text);
+    const resposta = await gerarResposta(text, userId);
     if (!resposta) return;
     if (!this.armed || !this.connected || !this.session || this.session.closed) return;
     if (!isSubscriptionActive(this.roomId)) return;
@@ -604,6 +605,7 @@ class GuardianBot {
       cooldownMs: COOLDOWN_MS,
       aiConfigured: isGeminiConfigured(),
       aiModel: geminiModelName(),
+      webSearchConfigured: isTavilyConfigured(),
       sendIntervalMs: MIN_SEND_INTERVAL_MS,
       pendingMessages: this.pendingSends,
       subscription,
@@ -642,6 +644,7 @@ class GuardianBot {
       cooldownMs: full.cooldownMs,
       aiConfigured: full.aiConfigured,
       aiModel: full.aiModel,
+      webSearchConfigured: full.webSearchConfigured,
       sendIntervalMs: full.sendIntervalMs,
       pendingMessages: 0,
       subscription: getSubscription(id),

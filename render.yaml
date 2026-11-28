@@ -43,6 +43,8 @@
         sync: false
       - key: GEMINI_MODEL
         value: "gemini-flash-lite-latest"
+      - key: TAVILY_API_KEY
+        sync: false
       - key: TELEGRAM_TOKEN
         sync: false
       - key: MAX_TELEGRAM_ALVOS

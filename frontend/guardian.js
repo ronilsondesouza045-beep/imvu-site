@@ -191,7 +191,10 @@
     const aiWarning =
       status.aiConfigured === false
         ? "IA do Gemini não configurada: adicione GEMINI_API_KEY no backend/.env e reinicie o backend."
-        : "";
+        : status.webSearchConfigured === false
+          ? "Busca web (Tavily) não configurada: adicione TAVILY_API_KEY no backend/.env e no Render."
+          : "";
+    const combinedWarning = [status.warning, aiWarning].filter(Boolean).join(" ");
 
     if (status.configured === false) {
       setStatus("error", "Bot não configurado");
@@ -221,7 +224,7 @@
       els.content?.classList.remove("hidden");
       els.disconnectBtn?.classList.remove("hidden");
       renderDetails(status);
-      showError(status.lastError || status.warning || aiWarning || "");
+      showError(status.lastError || combinedWarning || "");
       return;
     }
 
@@ -232,7 +235,7 @@
     els.content?.classList.remove("hidden");
     els.disconnectBtn?.classList.add("hidden");
     renderDetails(status);
-    showError(status.lastError || status.warning || aiWarning || "");
+    showError(status.lastError || combinedWarning || "");
   }
 
   async function fetchStatus({ silent = false } = {}) {
