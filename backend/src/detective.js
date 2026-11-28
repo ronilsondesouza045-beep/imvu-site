@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { safeNick } from "./imvu.js";
 import { classifyRoomType, ROOM_TYPE } from "./tracker.js";
+import { createRoomWatcherManager } from "./roomWatcher.js";
 
 /**
  * Modo Detetive (multi-tenant).
@@ -149,6 +150,7 @@ export function initDetective({
   const lastAlertAt = new Map();
   let stopped = false;
   let restoreTimer = null;
+  let roomWatcher = null;
 
   // Join via ChatSession e troca de sala via tracker são o mesmo alerta;
   // o primeiro que chega reserva a chave e evita mensagem duplicada.
@@ -322,6 +324,46 @@ export function initDetective({
     return `🚨 ALERTA: ${nome} entrou em uma sala privada sozinho.`;
   }
 
+  async function notifyWatcherJoin({ targetCid, roomId, person } = {}) {
+    try {
+      if (stopped || !person?.cid) return;
+      const rows = selectByCid?.all(String(targetCid || "")) || [];
+      if (!rows.length) return;
+
+      const eligible = rows.filter((row) =>
+        guardianBot.isConnected?.(String(row.sala_do_dono))
+      );
+      if (!eligible.length) return;
+
+      const nome =
+        person.displayName ||
+        person.username ||
+        `cid ${person.cid}`;
+      const url = perfilUrl(person);
+      const text = `🚨 ALERTA: A pessoa ${nome} acabou de entrar na sala privada onde o alvo está!${
+        url ? `\nLink do perfil: ${url}` : ""
+      }`;
+
+      const rooms = [
+        ...new Set(eligible.map((row) => String(row.sala_do_dono))),
+      ];
+      for (const ownerRoom of rooms) {
+        await guardianBot.sendToRoom(ownerRoom, text);
+      }
+    } catch (error) {
+      log.warn(
+        `[detective] alerta do room watcher falhou: ${error?.message || error}`
+      );
+    }
+  }
+
+  roomWatcher = createRoomWatcherManager({
+    tracker,
+    guardianBot,
+    log,
+    onNewOccupant: notifyWatcherJoin,
+  });
+
   async function localizarAlvo(profile) {
     const cid = String(profile?.cid || "");
     if (!/^\d+$/.test(cid)) return { room: null, occupants: [] };
@@ -392,14 +434,35 @@ export function initDetective({
     const { room, occupants } = await localizarAlvo(profile);
     const alvo =
       profile?.displayName || profile?.username || profile?.cid || "O alvo";
+    const targetCid = String(profile?.cid || "");
+    const track = tracker.tracks?.get?.(targetCid);
+    const roomMatchesTrack =
+      Boolean(room?.roomId) &&
+      String(track?.room?.roomId || "") === String(room.roomId);
+
+    if (
+      roomMatchesTrack &&
+      isPrivateDetectiveRoom(room) &&
+      targetCid
+    ) {
+      roomWatcher?.start(targetCid, room.roomId, {
+        targetName: alvo,
+        roomName: room.name,
+      });
+    } else if (targetCid) {
+      // A sala atual veio de cache/relacao e o tracker ainda vai publicar o
+      // room change; nao mantem um watcher apontando para sala antiga.
+      roomWatcher?.stop(targetCid, "activation_refresh");
+    }
+
     const alerta = montarAlertaPrivado({
       alvo,
       room,
       occupants,
-      targetCid: String(profile?.cid || ""),
+      targetCid,
     });
     if (!alerta || !room?.roomId) return "";
-    if (!claimAlert(String(profile?.cid || ""), room.roomId)) return "";
+    if (!claimAlert(targetCid, room.roomId)) return "";
     return alerta;
   }
 
@@ -458,6 +521,10 @@ export function initDetective({
       });
       if (!alerta) return;
       await guardianBot.sendToRoom(id, alerta);
+      roomWatcher?.start(profile.cid, id, {
+        targetName: nome,
+        roomName: room.name,
+      });
     } catch (error) {
       log.warn(`[detective] participante falhou: ${error?.message || error}`);
     }
@@ -514,7 +581,10 @@ export function initDetective({
 
     try {
       const remaining = countByCid.get(row.cid_alvo)?.n || 0;
-      if (remaining === 0) stopTarget(row.nick_alvo);
+      if (remaining === 0) {
+        stopTarget(row.nick_alvo);
+        roomWatcher?.stop(row.cid_alvo, "detective_off");
+      }
     } catch (error) {
       log.warn(`[detective] falha ao checar watch restante: ${error?.message || error}`);
     }
@@ -540,13 +610,19 @@ export function initDetective({
       // Confirma a privacidade com o roomInfo antes de qualquer alerta; o
       // fallback do tracker pode estar sem metadado.
       targetRoom = await enriquecerSala(targetRoom, roomId);
-      if (!isPrivateDetectiveRoom(targetRoom)) return;
+      if (!isPrivateDetectiveRoom(targetRoom)) {
+        roomWatcher?.stop(targetCid, "not_private");
+        return;
+      }
 
       // Entrega apenas para a sala do dono que está com o Guardião conectado.
       const eligible = rows.filter((row) =>
         guardianBot.isConnected?.(String(row.sala_do_dono))
       );
-      if (!eligible.length) return;
+      if (!eligible.length) {
+        roomWatcher?.stop(targetCid, "no_owner_online");
+        return;
+      }
       if (!claimAlert(targetCid, roomId)) return;
 
       const targetName =
@@ -592,9 +668,19 @@ export function initDetective({
       for (const ownerRoom of rooms) {
         await guardianBot.sendToRoom(ownerRoom, alerta);
       }
+
+      roomWatcher?.start(targetCid, roomId, {
+        targetName,
+        roomName: targetRoom.name,
+      });
     } catch (error) {
       log.warn(`[detective] notify falhou: ${error?.message || error}`);
     }
+  }
+
+  function notifyRoomLeave(track, roomId, reason = "left") {
+    if (!roomId) return;
+    roomWatcher?.stopForRoom(roomId, reason || "room_left");
   }
 
   async function restore() {
@@ -621,12 +707,17 @@ export function initDetective({
     } catch {
       ativos = 0;
     }
-    return { ativos, watching: watchers.size };
+    return {
+      ativos,
+      watching: watchers.size,
+      roomWatchers: roomWatcher?.stats() || { active: 0, rooms: [] },
+    };
   }
 
   function stop() {
     stopped = true;
     if (restoreTimer) clearTimeout(restoreTimer);
+    roomWatcher?.stopAll();
     for (const [key, client] of watchers) {
       watchers.delete(key);
       try {
@@ -648,5 +739,15 @@ export function initDetective({
     );
   };
 
-  return { ativar, listar, desativar, relatarAlvo, notifyRoomChange, restore, stop, stats };
+  return {
+    ativar,
+    listar,
+    desativar,
+    relatarAlvo,
+    notifyRoomChange,
+    notifyRoomLeave,
+    restore,
+    stop,
+    stats,
+  };
 }

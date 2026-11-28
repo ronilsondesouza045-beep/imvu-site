@@ -45,6 +45,10 @@ tracker.onRoomChange = (track, previousRoom) => {
     .catch((error) => log.warn(`[detective] hook falhou: ${error?.message || error}`));
 };
 
+tracker.onRoomLeave = (track, roomId, reason) => {
+  detective.notifyRoomLeave(track, roomId, reason);
+};
+
 // Modo Cinema: observa o chat classico sem entrar na sala (bot invisivel).
 const cinema = new CinemaService({ tracker, log });
 

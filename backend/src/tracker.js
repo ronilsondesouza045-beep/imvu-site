@@ -161,6 +161,8 @@ export class RadarTracker {
     this.publicScanWaiters = [];
     // Hook externo (Telegram, etc.): chamado quando um track troca de sala.
     this.onRoomChange = null;
+    // Hook externo quando o alvo deixa uma sala (deleted/left do IMQ).
+    this.onRoomLeave = null;
 
     this.imq = new ImqClient({
       log,
@@ -2021,6 +2023,14 @@ export class RadarTracker {
         body: `${track.profile.displayName || track.nick} saiu de ${roomLabel}`,
         tag: `left-${id}`,
       });
+    }
+
+    if (typeof this.onRoomLeave === "function") {
+      try {
+        this.onRoomLeave(track, id, reason);
+      } catch (error) {
+        this.log.warn(`[tracker] onRoomLeave falhou: ${error?.message || error}`);
+      }
     }
 
     // Pode ter trocado de sala direto; uma sondagem curta resolve.
