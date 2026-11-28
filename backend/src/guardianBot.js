@@ -298,6 +298,7 @@ class GuardianBot {
         }`
       );
       this.pushEvent("connect", `🛡️ Guardiao entrou na sala ${this.roomName}`);
+      await this.anunciarOutfit();
       const mention = this.mentionName();
       await this.sendChat(
         `🛡️ Guardião ativo! Para conversar comigo, me chame pelo nome (${mention} ou Guardião) e diga o assunto. Ex: "${mention}, me conta uma piada".`
@@ -484,6 +485,46 @@ class GuardianBot {
     this.sendChat(resposta).catch((error) => {
       this.lastError = error?.message || String(error);
     });
+  }
+
+  /**
+   * Anuncia o outfit atual do bot na sala, como o cliente oficial faz.
+   * Sem isso o cliente 3D dos outros pode deixar o avatar no "Loading".
+   */
+  async anunciarOutfit() {
+    const cid = this.botCid();
+    if (!this.session || this.session.closed || !this.client || !/^\d+$/.test(cid)) {
+      return false;
+    }
+
+    try {
+      const outfit = await this.client.resource(
+        `https://api.imvu.com/profile_outfit/profile_outfit-${cid}`
+      );
+      const products = Array.isArray(outfit?.data?.products) ? outfit.data.products : [];
+      const pids = [
+        ...new Set(
+          products
+            .map((product) => {
+              const direct = String(product?.product_id || "");
+              if (/^\d+$/.test(direct)) return direct;
+              const match = String(product?.id || "").match(/product-(\d+)/);
+              return match ? match[1] : "";
+            })
+            .filter(Boolean)
+        ),
+      ].slice(0, 100);
+
+      if (!pids.length) return false;
+      await this.sendChat(`*putOnOutfit ${pids.join(" ")}`);
+      console.log(`[guardian] outfit anunciado (${pids.length} pids)`);
+      return true;
+    } catch (error) {
+      console.warn(
+        `[guardian] nao consegui anunciar o outfit: ${error?.message || error}`
+      );
+      return false;
+    }
   }
 
   /**
