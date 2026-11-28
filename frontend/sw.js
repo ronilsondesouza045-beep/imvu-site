@@ -1,12 +1,16 @@
 ﻿/* IMVU Radar - service worker: cache do app + Web Push */
 
-const CACHE_NAME = 'imvu-radar-v10';
+const CACHE_NAME = 'imvu-radar-v11';
 const urlsToCache = [
   '/imvu-site/',
   '/imvu-site/index.html',
   '/imvu-site/style.css',
   '/imvu-site/app.js',
-  '/imvu-site/guardian.js'
+  '/imvu-site/guardian.js',
+  '/imvu-site/manifest.json',
+  '/imvu-site/icons/radar-icon-192.png',
+  '/imvu-site/icons/radar-icon-512.png',
+  '/imvu-site/icons/apple-touch-icon.png'
 ];
 
 self.addEventListener('install', event => {
@@ -65,7 +69,7 @@ self.addEventListener('fetch', event => {
 
 /* --- Web Push / notificacoes --- */
 
-const iconUrl = () => new URL("icons/icon-192.png", self.registration.scope).href;
+const iconUrl = () => new URL("icons/radar-icon-192.png", self.registration.scope).href;
 const homeUrl = () => new URL("./", self.registration.scope).href;
 
 self.addEventListener("notificationclick", (event) => {

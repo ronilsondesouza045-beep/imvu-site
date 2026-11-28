@@ -560,8 +560,8 @@
     try {
       await registration.showNotification(title, {
         body,
-        icon: new URL("icons/icon-192.png", document.baseURI).href,
-        badge: new URL("icons/icon-192.png", document.baseURI).href,
+        icon: new URL("icons/radar-icon-192.png", document.baseURI).href,
+        badge: new URL("icons/radar-icon-192.png", document.baseURI).href,
         tag: `radar-local-${Date.now()}`,
         data: { url: window.location.href },
       });
@@ -2335,5 +2335,3 @@
     }
   }, 25_000);
 })();
-
-

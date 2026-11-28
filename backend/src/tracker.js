@@ -2357,7 +2357,7 @@ export class RadarTracker {
       body: payload.body || "",
       tag: payload.tag || `imvu-radar-${alert.track.cid}`,
       url: this.alertUrl(alert.track),
-      icon: "/icons/icon-192.png",
+      icon: `${SITE_URL}/icons/radar-icon-192.png`,
     };
     sendPush(alert.subscription, body).catch((error) => {
       if (error?.statusCode === 404 || error?.statusCode === 410) {
