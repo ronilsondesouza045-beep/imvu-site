@@ -299,8 +299,8 @@ export class ImvuApi {
     this.roomListCache = new Map();
     this.roomListEntriesCache = new Map();
     this.publicRoomsCache = { at: 0, rooms: [], requested: 0 };
-    this.topPublicRoomsCache = { at: 0, rooms: [] };
-    this.topPublicRoomsPromise = null;
+    this.allPublicRoomsCache = { at: 0, rooms: [] };
+    this.allPublicRoomsPromise = null;
     this.chatDirectoryCache = { at: 0, rooms: [], requested: 0 };
     this.chatDirectoryPromise = null;
     this.imageCache = new Map();
@@ -1621,52 +1621,72 @@ export class ImvuApi {
   }
 
   /**
-   * Tier 4: top N salas publicas por ocupacao, com cache curto (10s).
-   * Usa explore/rooms direto; se o endpoint vier vazio, cai para a lista
-   * publica normal (tambem cacheada).
+   * Lista COMPLETA de salas publicas paginando explore/rooms em blocos de
+   * 100, com 10 paginas simultaneas. Cache curto de 10s para varios usuarios.
    */
-  async topPublicRooms({ limit = 30, ttl = 10_000 } = {}) {
+  async allPublicRooms({
+    pageSize = 100,
+    concurrency = 10,
+    ttl = 10_000,
+    maxRooms = 5_000,
+  } = {}) {
     if (!this.cid) return [];
-    const max = Math.max(1, Math.min(100, Number(limit) || 30));
-    const cached = this.topPublicRoomsCache;
+    const size = Math.max(25, Math.min(100, Number(pageSize) || 100));
+    const batch = Math.max(1, Math.min(10, Number(concurrency) || 10));
+    const cached = this.allPublicRoomsCache;
     if (cached?.at && now() - cached.at < ttl) {
-      return cached.rooms.slice(0, max);
+      return cached.rooms.slice(0, maxRooms);
     }
-    if (this.topPublicRoomsPromise) return this.topPublicRoomsPromise;
+    if (this.allPublicRoomsPromise) return this.allPublicRoomsPromise;
 
-    this.topPublicRoomsPromise = (async () => {
-      let entries = [];
-      try {
-        const env = await this.getJson(
-          `/room_list/room_list-${this.cid}-explore/rooms?room_type=chat&start_index=0&limit=${max}`
+    this.allPublicRoomsPromise = (async () => {
+      const byId = new Map();
+      let start = 0;
+      while (start < maxRooms) {
+        const starts = [];
+        for (let i = 0; i < batch; i += 1) {
+          const index = start + i * size;
+          if (index >= maxRooms) break;
+          starts.push(index);
+        }
+        if (!starts.length) break;
+
+        const pages = await Promise.all(
+          starts.map(async (index) => {
+            const env = await this.getJson(
+              `/room_list/room_list-${this.cid}-explore/rooms?room_type=chat&start_index=${index}&limit=${size}`
+            ).catch(() => null);
+            return env ? this.roomEntriesFromResponse(env) : [];
+          })
         );
-        entries = this.roomEntriesFromResponse(env);
-      } catch {
-        entries = [];
-      }
-      if (!entries.length) {
-        entries = await this.publicRoomCandidates({ limit: Math.max(120, max) }).catch(() => []);
+
+        let any = false;
+        let empty = false;
+        for (const entries of pages) {
+          if (!entries.length) {
+            empty = true;
+            continue;
+          }
+          any = true;
+          for (const entry of entries) {
+            if (!entry?.rid || !/^\d+-\d+$/.test(entry.rid)) continue;
+            if (String(entry.privacy || "").toLowerCase() === "private") continue;
+            if (!byId.has(entry.rid)) byId.set(entry.rid, entry);
+            if (byId.size >= maxRooms) break;
+          }
+        }
+        if (!any || empty) break;
+        start += starts.length * size;
       }
 
-      const rooms = entries
-        .filter((entry) => {
-          if (!entry?.rid || !/^\d+-\d+$/.test(entry.rid)) return false;
-          return String(entry.privacy || "").toLowerCase() !== "private";
-        })
-        .sort(
-          (a, b) =>
-            (Number(b.occupancy) || 0) - (Number(a.occupancy) || 0) ||
-            String(a.name || "").localeCompare(String(b.name || ""), "pt-BR")
-        )
-        .slice(0, max);
-
-      this.topPublicRoomsCache = { at: now(), rooms };
+      const rooms = [...byId.values()];
+      this.allPublicRoomsCache = { at: now(), rooms };
       return rooms;
     })().finally(() => {
-      this.topPublicRoomsPromise = null;
+      this.allPublicRoomsPromise = null;
     });
 
-    return this.topPublicRoomsPromise;
+    return this.allPublicRoomsPromise;
   }
 
   /**

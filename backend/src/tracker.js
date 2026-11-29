@@ -33,10 +33,9 @@ const TARGET_FRIENDS_LIMIT = envInt("TARGET_FRIENDS_LIMIT", 40);
 const TARGET_FRIENDS_DEADLINE_MS = envInt("TARGET_FRIENDS_DEADLINE_MS", 15_000);
 const TARGET_FRIENDS_CONCURRENCY = envInt("TARGET_FRIENDS_CONCURRENCY", 4);
 const TARGET_FRIENDS_RETRY_MS = envInt("TARGET_FRIENDS_RETRY_MS", 60_000);
-// Tier 4: top 30 publicas por ocupacao, 5 rosters simultaneos.
-const TOP_PUBLIC_LIMIT = envInt("TOP_PUBLIC_LIMIT", 30);
-const TOP_PUBLIC_CONCURRENCY = envInt("TOP_PUBLIC_CONCURRENCY", 5);
-const TOP_PUBLIC_DEADLINE_MS = envInt("TOP_PUBLIC_DEADLINE_MS", 20_000);
+// Tier 4: lista completa de publicas, 10 rosters simultaneos, 15s.
+const FULL_PUBLIC_CONCURRENCY = envInt("FULL_PUBLIC_CONCURRENCY", 10);
+const FULL_PUBLIC_TIMEOUT_MS = envInt("FULL_PUBLIC_TIMEOUT_MS", 15_000);
 const TARGET_ROOM_SCAN = envInt("TARGET_ROOM_SCAN", 800);
 const PROBE_INTERVAL_MS = envInt("PROBE_INTERVAL_MS", 120_000);
 const PROBE_TIMEOUT_MS = envInt("PROBE_TIMEOUT_MS", 12_000);
@@ -383,7 +382,7 @@ export class RadarTracker {
       catvuPrivateLastTry: 0,
       privateProbePromise: null,
       targetFriendsAt: 0,
-      topPublicPromise: null,
+      allPublicPromise: null,
       passiveAt: 0,
       lookHistoryDay: "",
       lookHistoryPromise: null,
@@ -778,19 +777,18 @@ export class RadarTracker {
     }
     if (!active()) return;
 
-    // Tier 4: top 30 públicas por ocupação. Uma única lista cacheada
-    // (10s) e no máximo 5 rosters simultâneos; para no primeiro hit.
-    this.emitStatus(track, "loading", "Varrendo as top 30 salas públicas...");
-    if (await this.scanTopPublicRooms(track, gen)) {
+    // Tier 4: lista completa de públicas, 10 rosters simultâneos e 15s.
+    this.emitStatus(track, "loading", "Varrendo todas as salas públicas...");
+    if (await this.scanAllPublicRooms(track, gen)) {
       this.scheduleBackgroundDiscovery(track, gen);
       return;
     }
     if (!active()) return;
 
-    const topMiss =
-      "Alvo não está nas top 30 salas públicas. Ativando armadilha IMQ...";
-    this.emitStatus(track, "loading", topMiss);
-    this.markLocationHidden(track, "top 30 publicas sem sala", topMiss);
+    const publicMiss =
+      "Alvo não encontrado nas salas públicas. Armadilha IMQ ativada.";
+    this.emitStatus(track, "loading", publicMiss);
+    this.markLocationHidden(track, "varredura completa sem sala", publicMiss);
   }
 
   /**
@@ -1058,43 +1056,46 @@ export class RadarTracker {
   }
 
   /**
-   * Tier 4: varredura das top 30 salas publicas por ocupacao.
-   * No maximo 5 rosters simultaneos e para tudo no primeiro hit. A lista
-   * vem do cache de 10s de ImvuApi.topPublicRooms().
+   * Tier 4: varredura da lista COMPLETA de salas publicas.
+   * Paginação de 100 em 100 no explore/rooms, 10 rosters simultâneos, e
+   * timeout de 15s. A lista é invertida porque o explore vem ordenado por
+   * ocupação: salas pequenas/eventos recentes ficam no fim.
    */
-  async scanTopPublicRooms(track, gen = track.gen) {
+  async scanAllPublicRooms(track, gen = track.gen) {
     if (!this.isActive(track, gen) || track.rooms.size || track.locationHidden) return false;
-    if (track.topPublicPromise) return track.topPublicPromise;
+    if (track.allPublicPromise) return track.allPublicPromise;
 
-    track.topPublicPromise = (async () => {
+    track.allPublicPromise = (async () => {
+      const deadline = now() + FULL_PUBLIC_TIMEOUT_MS;
       const rooms = await this.api
-        .topPublicRooms({ limit: TOP_PUBLIC_LIMIT, ttl: 10_000 })
+        .allPublicRooms({ pageSize: 100, concurrency: 10, ttl: 10_000 })
         .catch(() => []);
       if (!this.isActive(track, gen) || !rooms.length) return false;
 
-      const deadline = now() + TOP_PUBLIC_DEADLINE_MS;
+      // Do fim para o começo: baixa ocupação/eventos recentes primeiro.
+      const ordered = [...rooms].reverse();
       let index = 0;
       let found = false;
 
       const workers = Array.from(
-        { length: Math.min(TOP_PUBLIC_CONCURRENCY, rooms.length) },
+        { length: Math.min(FULL_PUBLIC_CONCURRENCY, ordered.length) },
         async () => {
           while (!found && now() < deadline) {
             if (!this.isActive(track, gen) || track.rooms.size) return;
             const i = index++;
-            if (i >= rooms.length) return;
-            const candidate = rooms[i];
+            if (i >= ordered.length) return;
+            const candidate = ordered[i];
             const rid = String(candidate?.rid || "");
             if (!/^\d+-\d+$/.test(rid) || track.rooms.has(rid)) continue;
 
-            const people = await this.api.roster(rid, 1_500).catch(() => []);
+            const people = await this.api.roster(rid, 1_200).catch(() => []);
             if (!this.isActive(track, gen)) return;
             if (found || !people.some((person) => person.cid === track.cid)) continue;
 
             found = true;
             await this.setRoom(track, rid, {
               seed: people,
-              via: "top_public",
+              via: "public_full",
               hint: {
                 roomId: rid,
                 name: candidate.name || "",
@@ -1113,19 +1114,19 @@ export class RadarTracker {
       );
       await Promise.all(workers);
       if (found) {
-        this.log.info(`[tracker] ${track.nick}: encontrado nas top ${rooms.length} publicas`);
+        this.log.info(`[tracker] ${track.nick}: encontrado na varredura completa de ${rooms.length} publicas`);
       }
       return found;
     })()
       .catch((error) => {
-        this.log.warn(`[tracker] top publicas de ${track.nick} falhou: ${error?.message || error}`);
+        this.log.warn(`[tracker] varredura completa de ${track.nick} falhou: ${error?.message || error}`);
         return false;
       })
       .finally(() => {
-        track.topPublicPromise = null;
+        track.allPublicPromise = null;
       });
 
-    return track.topPublicPromise;
+    return track.allPublicPromise;
   }
 
   /**
@@ -1188,7 +1189,7 @@ export class RadarTracker {
       const tasks = [this.discoverOwnRooms(track, gen)];
       // Se o IMQ (ou qualquer fonte) ja achou sala, a varredura publica fica
       // cancelada. Ela so roda quando ainda nao ha nenhuma sala — fallback real.
-      if (!track.rooms.size) tasks.push(this.scanTopPublicRooms(track, gen));
+      if (!track.rooms.size) tasks.push(this.scanAllPublicRooms(track, gen));
       await Promise.allSettled(tasks);
     })()
       .catch(() => {})
@@ -1429,7 +1430,7 @@ export class RadarTracker {
 
       // 3) Varredura publica: so sem nenhuma sala e respeitando o throttle
       // de PUBLIC_SCAN_MS (2 minutos).
-      if (!track.rooms.size && (await this.scanTopPublicRooms(track, track.gen))) return true;
+      if (!track.rooms.size && (await this.scanAllPublicRooms(track, track.gen))) return true;
       return false;
     })()
       .catch(() => false)

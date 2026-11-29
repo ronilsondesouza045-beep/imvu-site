@@ -177,12 +177,12 @@ test("sem sala emite card de rastreamento passivo", () => {
   assert.match(track.statusMsg, /passivo/i);
   tracker.destroy();
 });
-test("Tier 4 acha o alvo na top 30 publica e para no hit", async () => {
+test("varredura completa acha o alvo na sala publica e para no hit", async () => {
   const tracker = makeTracker();
   const track = makeTrack(tracker, "131461588");
   track.nick = "Delete";
   track.profile.username = "Delete";
-  tracker.api.topPublicRooms = async () => [
+  tracker.api.allPublicRooms = async () => [
     { rid: "391509865-71", name: "The Bunny Room", occupancy: 80, privacy: "public" },
     { rid: "391509865-72", name: "Outra sala", occupancy: 70, privacy: "public" },
   ];
@@ -201,31 +201,33 @@ test("Tier 4 acha o alvo na top 30 publica e para no hit", async () => {
         ]
       : [];
 
-  const found = await tracker.scanTopPublicRooms(track, 1);
+  const found = await tracker.scanAllPublicRooms(track, 1);
 
   assert.equal(found, true);
   assert.ok(track.rooms.has("391509865-72"));
-  assert.equal(track.rooms.get("391509865-72").detectedBy, "top_public");
+  assert.equal(track.rooms.get("391509865-72").detectedBy, "public_full");
   assert.equal(tracker.roomPayload(track.rooms.get("391509865-72")).is_public, true);
   tracker.destroy();
 });
 
-test("topPublicRooms cacheia a lista por 10s", async () => {
+test("allPublicRooms pagina e cacheia a lista por 10s", async () => {
   const api = new ImvuApi({ username: "bot", password: "secret", log: silentLog });
   api.cid = "391509865";
   let calls = 0;
-  api.getJson = async () => {
+  api.getJson = async (path) => {
     calls += 1;
-    return {};
+    const start = Number(/start_index=(\d+)/.exec(String(path))?.[1] || 0);
+    return { start };
   };
-  api.roomEntriesFromResponse = () => [
-    { rid: "391509865-71", name: "The Bunny Room", privacy: "public", occupancy: 80 },
-  ];
+  api.roomEntriesFromResponse = (env) =>
+    env?.start === 0
+      ? [{ rid: "391509865-71", name: "The Bunny Room", privacy: "public", occupancy: 80 }]
+      : [];
 
-  const first = await api.topPublicRooms({ limit: 30 });
-  const second = await api.topPublicRooms({ limit: 30 });
+  const first = await api.allPublicRooms({ pageSize: 100, concurrency: 10 });
+  const second = await api.allPublicRooms({ pageSize: 100, concurrency: 10 });
 
-  assert.equal(calls, 1);
+  assert.equal(calls, 10);
   assert.equal(first[0].name, "The Bunny Room");
   assert.equal(second[0].rid, "391509865-71");
 });
