@@ -6,6 +6,10 @@ import { fileURLToPath } from "node:url";
 import { safeNick } from "./imvu.js";
 import { findRooms, fetchRoomSnapshot } from "./catvu.js";
 import { parseCommand, extractNickFromQuestion } from "./commandRouter.js";
+import {
+  listVisits as listHistoryVisits,
+  recordVisit as recordHistoryVisit,
+} from "./visitHistory.js";
 
 /**
  * Comandos de chat do Guardiao.
@@ -401,17 +405,31 @@ function descreverSala(room, occupants) {
 }
 
 function recordVisit({ cid, nick, room }) {
-  if (!db || !upsertVisitStmt) return;
   const id = String(cid || "");
   const rid = String(room?.roomId || "");
   if (!/^\d+$/.test(id) || !/^\d+-\d+$/.test(rid)) return;
+  const nome = clean(nick) || id;
+  const privacy = roomIsPrivate(room) ? "private" : "public";
+
+  // Historico principal: uma linha por troca de sala, com timestamp.
+  recordHistoryVisit({
+    cid: id,
+    nick: nome,
+    roomId: rid,
+    roomName: clean(room?.name || ""),
+    privacy,
+    at: new Date(),
+  });
+
+  // Compatibilidade com a tabela antiga.
+  if (!db || !upsertVisitStmt) return;
   try {
     upsertVisitStmt.run({
       cid_alvo: id,
-      nick_alvo: clean(nick) || id,
+      nick_alvo: nome,
       room_id: rid,
       room_name: clean(room?.name || ""),
-      privacy: roomIsPrivate(room) ? "private" : "public",
+      privacy,
       seen_at: new Date().toISOString(),
     });
   } catch (error) {
@@ -465,12 +483,154 @@ function historyRoadmap(cid, rows) {
   return [...map.values()].sort((a, b) => b.seenAt - a.seenAt);
 }
 
-function formatarHistorico(nick, entries) {
-  if (!entries.length) {
-    return `📜 Ainda não tenho histórico de ${nick}. Use !localizar ${nick} para começar.`;
+function tempoRelativo(seenAt) {
+  if (!seenAt) return "";
+  const diff = Math.max(0, Date.now() - seenAt);
+  if (diff < 60_000) return "agora";
+  if (diff < 3_600_000) {
+    return `há ${Math.max(1, Math.round(diff / 60_000))}min`;
+  }
+  if (diff < 86_400_000) {
+    return `há ${Math.max(1, Math.round(diff / 3_600_000))}h`;
+  }
+  return `há ${Math.max(1, Math.round(diff / 86_400_000))}d`;
+}
+
+function mergeHistoryEntry(map, entry) {
+  const roomId = String(entry.roomId || "");
+  if (!roomId) return;
+  const current = map.get(roomId);
+  if (!current) {
+    map.set(roomId, entry);
+    return;
   }
 
-  const linhas = entries.slice(0, 3).map((item, index) => {
+  const currentSeen = Number(current.seenAt) || 0;
+  const nextSeen = Number(entry.seenAt) || 0;
+  if (nextSeen > currentSeen) {
+    map.set(roomId, {
+      ...current,
+      ...entry,
+      name: clean(entry.name) || current.name,
+      privacy: entry.privacy || current.privacy,
+    });
+    return;
+  }
+
+  if (!currentSeen && !nextSeen) {
+    const currentOrder = current.order ?? 999;
+    const nextOrder = entry.order ?? 999;
+    if (nextOrder < currentOrder) {
+      map.set(roomId, {
+        ...current,
+        ...entry,
+        name: clean(entry.name) || current.name,
+        privacy: entry.privacy || current.privacy,
+      });
+    }
+  }
+}
+
+/**
+ * Junta todas as fontes de histórico:
+ * - tabela nova (com timestamps);
+ * - tabela antiga de visitas;
+ * - salas ativas do tracker;
+ * - recent_rooms do IMVU (conta do rastreador ou do bot);
+ * - Catvu como último recurso.
+ */
+async function collectHistory({ cid, nick, rows = [] } = {}) {
+  const map = new Map();
+
+  for (const row of listHistoryVisits({
+    cid,
+    nick,
+    hours: 48,
+    limit: 40,
+  })) {
+    mergeHistoryEntry(map, {
+      roomId: row.room_id,
+      name: row.room_name,
+      privacy: row.privacy,
+      seenAt: Date.parse(row.last_seen_at) || 0,
+      source: "history",
+    });
+  }
+
+  for (const row of rows) {
+    mergeHistoryEntry(map, {
+      roomId: row.room_id,
+      name: row.room_name,
+      privacy: row.privacy,
+      seenAt: Date.parse(row.seen_at) || 0,
+      source: "legacy",
+    });
+  }
+
+  const track = tracker.tracks?.get?.(String(cid || ""));
+  for (const entry of track?.rooms?.values?.() || []) {
+    mergeHistoryEntry(map, {
+      roomId: entry?.room?.roomId,
+      name: entry.room?.name,
+      privacy: roomIsPrivate(entry.room) ? "private" : "public",
+      seenAt: Number(entry.lastSeenAt) || 0,
+      source: "tracker",
+    });
+  }
+
+  let recent = [];
+  try {
+    if (cid && String(cid) === String(tracker.api?.cid || "")) {
+      recent = (await tracker.api.recentRooms(cid).catch(() => [])) || [];
+    } else if (cid && String(cid) === String(guardianBot.botCid?.() || "")) {
+      recent = (await guardianBot.recentRooms?.().catch(() => [])) || [];
+    }
+  } catch {
+    recent = [];
+  }
+  recent.forEach((room, index) => {
+    mergeHistoryEntry(map, {
+      roomId: room.roomId,
+      name: room.name,
+      privacy: room.privacy,
+      seenAt: 0,
+      order: index,
+      source: "recent",
+    });
+  });
+
+  if (!map.size && nick) {
+    const found = await findRooms(nick, {
+      timeout: 10_000,
+      force: true,
+    }).catch(() => null);
+    (found?.rooms || []).forEach((room, index) => {
+      mergeHistoryEntry(map, {
+        roomId: room.roomId,
+        name: room.name,
+        privacy: room.isPrivate ? "private" : "public",
+        seenAt: 0,
+        order: index,
+        source: "catvu",
+      });
+    });
+  }
+
+  return [...map.values()].sort((a, b) => {
+    const seenA = Number(a.seenAt) || 0;
+    const seenB = Number(b.seenAt) || 0;
+    if (seenA !== seenB) return seenB - seenA;
+    return (a.order ?? 999) - (b.order ?? 999);
+  });
+}
+
+function formatarHistorico(nick, entries) {
+  if (!entries.length) {
+    return `📜 Ainda não tenho histórico de ${nick}. Use !vigiar ${nick} para começar a registrar.`;
+  }
+
+  const max = 10;
+  const linhas = entries.slice(0, max).map((item, index) => {
     const tipo = roomTypeLabel({
       roomId: item.roomId,
       privacy: item.privacy,
@@ -481,19 +641,15 @@ function formatarHistorico(nick, entries) {
       name !== item.roomId &&
       !/^Sala privada \(ID:/i.test(name) &&
       !/^Sala \d+-\d+$/.test(name);
-    const quando = item.seenAt
-      ? new Date(item.seenAt).toLocaleString("pt-BR", {
-          dateStyle: "short",
-          timeStyle: "short",
-          timeZone: "America/Sao_Paulo",
-        })
-      : "";
+    const quando = item.seenAt ? tempoRelativo(item.seenAt) : "recente";
     return `${index + 1}. ${hasName ? `"${name}" ` : ""}(ID: ${
       item.roomId
-    }) · ${tipo}${quando ? ` · ${quando}` : ""}`;
+    }) · ${tipo} · ${quando}`;
   });
 
-  return `📜 Últimas salas de ${nick}:\n${linhas.join("\n")}`;
+  const extra =
+    entries.length > max ? `\n... e mais ${entries.length - max} sala(s).` : "";
+  return `📜 Histórico de ${nick}:\n${linhas.join("\n")}${extra}`;
 }
 
 function withTimeout(promise, ms) {
@@ -635,22 +791,12 @@ async function cmdHistorico(roomId, args) {
   const nick = safeNick(String(args || "").split(/\s+/)[0]);
   if (!nick) return "⚠️ Uso: !historico [nick]";
 
-  // Primeiro tenta o historico local pelo nick; se nunca vimos a pessoa,
-  // resolve o cid na API para juntar com o tracker em memoria.
-  let rows = visitsFor("", nick, 20);
-  let alvoNick = clean(rows[0]?.nick_alvo || nick);
-  let cid = String(rows[0]?.cid_alvo || "");
-
-  if (rows.length) {
-    rows = visitsFor(cid, alvoNick, 20);
-  } else {
-    const profile = await resolveProfile(nick);
-    alvoNick = clean(profile?.username || nick);
-    cid = String(profile?.cid || "");
-    rows = visitsFor(cid, alvoNick, 20);
-  }
-
-  return formatarHistorico(alvoNick, historyRoadmap(cid, rows));
+  const profile = await resolveProfile(nick).catch(() => null);
+  const alvoNick = clean(profile?.username || nick);
+  const cid = String(profile?.cid || "");
+  const rows = visitsFor(cid, alvoNick, 40);
+  const entries = await collectHistory({ cid, nick: alvoNick, rows });
+  return formatarHistorico(alvoNick, entries);
 }
 
 async function radarForNick(nick) {

@@ -18,6 +18,7 @@ import {
   clearGuardianRoom,
   listGuardianRooms,
 } from "./subscriptions.js";
+import { parseRecentRoomsEnvelope } from "./imvu.js";
 
 /**
  * Guardião de Sala multi-sala.
@@ -90,6 +91,7 @@ class GuardianBot {
     this.loginPromise = null;
     this.loginBlockedUntil = 0;
     this.loginFailures = 0;
+    this.recentRoomsCache = new Map();
     this.username = "";
     this.botDisplayName = "";
     this.lastError = "";
@@ -122,6 +124,32 @@ class GuardianBot {
 
   botCid() {
     return String(this.client?.rest?.cid || "");
+  }
+
+  /** Salas recentes da conta do bot (o IMVU só expõe para a própria conta). */
+  async recentRooms(ttl = 120_000) {
+    const cid = this.botCid();
+    if (!/^\d+$/.test(cid) || !this.client?.authenticated) return [];
+    const cached = this.recentRoomsCache.get(cid);
+    if (cached && Date.now() - cached.at < ttl) return cached.rooms;
+
+    try {
+      const env = await this.client.request(
+        `https://api.imvu.com/user/user-${cid}/recent_rooms`
+      );
+      const rooms = parseRecentRoomsEnvelope(env);
+      this.recentRoomsCache.set(cid, { at: Date.now(), rooms });
+      if (this.recentRoomsCache.size > 20) {
+        const oldest = this.recentRoomsCache.keys().next().value;
+        if (oldest) this.recentRoomsCache.delete(oldest);
+      }
+      return rooms;
+    } catch (error) {
+      console.warn(
+        `[guardian] recent_rooms do bot falhou: ${error?.message || error}`
+      );
+      return [];
+    }
   }
 
   botNames() {

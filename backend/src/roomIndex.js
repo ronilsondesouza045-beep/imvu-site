@@ -2,6 +2,7 @@ import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { recordIndexRoom } from "./visitHistory.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.resolve(__dirname, "..", "data");
@@ -191,6 +192,11 @@ export function startRoomIndexWorker({
               continue;
             }
             saveRoomIndex(rid, people);
+            recordIndexRoom(
+              rid,
+              { name: room.name, privacy: room.privacy },
+              people
+            );
             indexed += 1;
             saved += people.length;
           }

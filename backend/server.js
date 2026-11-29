@@ -11,6 +11,10 @@ import { pushAvailable, pushPublicKey } from "./src/push.js";
 import { guardianBot } from "./src/guardianBot.js";
 import { initDetective } from "./src/detective.js";
 import { initGuardianCommands } from "./src/guardianCommands.js";
+import {
+  recordTrack as recordVisitTrack,
+  visitHistoryStats,
+} from "./src/visitHistory.js";
 import { initTelegramBot } from "./src/telegramBot.js";
 import { CinemaService } from "./src/cinema.js";
 import { startRoomIndexWorker } from "./src/roomIndex.js";
@@ -58,6 +62,7 @@ const commands = initGuardianCommands({ tracker, guardianBot, detective, log });
 
 tracker.onRoomChange = (track, previousRoom) => {
   commands.recordTrackedRoom(track);
+  recordVisitTrack(track);
   telegram.notifyRoomChange(track, previousRoom);
   void detective
     .notifyRoomChange(track, previousRoom)
@@ -109,6 +114,7 @@ app.get("/health", (_req, res) => {
     cinema: cinema.stats(),
     detective: detective.stats(),
     commands: commands.stats(),
+    visitHistory: visitHistoryStats(),
     autoRoom: {
       id: AUTO_ROOM_ID,
       connected: guardianBot.isConnected(AUTO_ROOM_ID),

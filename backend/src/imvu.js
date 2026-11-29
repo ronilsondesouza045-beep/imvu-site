@@ -256,6 +256,40 @@ function intOr(value, fallback = 0) {
   return Number.isFinite(n) ? Math.trunc(n) : fallback;
 }
 
+/**
+ * Converte o envelope de `/user/user-<cid>/recent_rooms` em uma lista de
+ * salas na ordem devolvida pelo IMVU (mais recente primeiro).
+ */
+export function parseRecentRoomsEnvelope(env) {
+  const den = env?.denormalized || {};
+  let items = [];
+  for (const node of Object.values(den)) {
+    if (Array.isArray(node?.data?.items)) {
+      items = node.data.items;
+      break;
+    }
+  }
+
+  const rooms = [];
+  const seen = new Set();
+  for (const item of items) {
+    const rid = roomIdFromUrl(item);
+    if (!rid || seen.has(rid)) continue;
+    const roomKey = `https://api.imvu.com/room/room-${rid}`;
+    const data = den[roomKey]?.data || {};
+    seen.add(rid);
+    rooms.push({
+      roomId: rid,
+      name: String(data.name || ""),
+      privacy: String(data.privacy || ""),
+      owner: String(data.owner_avatarname || ""),
+      occupancy: intOr(data.occupancy, 0),
+      favorite: Boolean(den[item]?.data?.favorite),
+    });
+  }
+  return rooms;
+}
+
 export function safeNick(value) {
   return String(value || "")
     .replace(/^@+/, "")
@@ -303,6 +337,7 @@ export class ImvuApi {
     this.publicRoomsCache = { at: 0, rooms: [], requested: 0 };
     this.allPublicRoomsCache = { at: 0, rooms: [] };
     this.allPublicRoomsPromise = null;
+    this.recentRoomsCache = new Map();
     this.chatDirectoryCache = { at: 0, rooms: [], requested: 0 };
     this.chatDirectoryPromise = null;
     this.imageCache = new Map();
@@ -1500,6 +1535,26 @@ export class ImvuApi {
     }
     this.rosterCache.set(id, { at: now(), people });
     return people;
+  }
+
+  /**
+   * Salas recentes de um cid (o IMVU só expõe isso para a própria conta).
+   * Cache curto para o !historico nao repetir a request.
+   */
+  async recentRooms(cid, ttl = 120_000) {
+    const id = String(cid || "");
+    if (!/^\d+$/.test(id)) return [];
+    const cached = this.recentRoomsCache.get(id);
+    if (cached && now() - cached.at < ttl) return cached.rooms;
+
+    const env = await this.getJson(`/user/user-${id}/recent_rooms`);
+    const rooms = parseRecentRoomsEnvelope(env);
+    this.recentRoomsCache.set(id, { at: now(), rooms });
+    if (this.recentRoomsCache.size > 50) {
+      const oldest = this.recentRoomsCache.keys().next().value;
+      if (oldest) this.recentRoomsCache.delete(oldest);
+    }
+    return rooms;
   }
 
   /** Converte o envelope de uma lista de salas em entradas normalizadas. */
