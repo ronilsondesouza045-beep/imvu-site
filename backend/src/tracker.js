@@ -319,10 +319,14 @@ export class RadarTracker {
       this.sendCurrent(client, track);
     }
 
+    // `track.gen` e o generation compartilhado do track. Um cliente novo
+    // que se pendura num track existente nao pode usar o watchGen local
+    // (1) para setar sala; isActive() rejeitaria e a sala nunca entraria.
+    const hintGen = track.gen;
     if (manualRoom) {
-      this.startManualRoomHint(track, manualRoom, gen);
+      this.startManualRoomHint(track, manualRoom, hintGen);
     } else if (owner && owner.toLowerCase() !== nick.toLowerCase()) {
-      this.startOwnerRoomHint(track, owner, gen);
+      this.startOwnerRoomHint(track, owner, hintGen);
     }
   }
 
