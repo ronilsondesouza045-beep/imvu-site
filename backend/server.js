@@ -643,8 +643,9 @@ wss.on("connection", (ws, req) => {
           return;
         }
         client.lastWatchAt = at;
+        const ownerNick = safeNick(message.owner || message.ownerNick);
         try {
-          await tracker.watch(client, nick);
+          await tracker.watch(client, nick, { ownerNick });
         } catch (error) {
           log.error(`[ws] watch falhou: ${error?.stack || error}`);
           client.send({

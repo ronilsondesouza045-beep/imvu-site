@@ -301,7 +301,6 @@ export class ImvuApi {
     this.chatDirectoryCache = { at: 0, rooms: [], requested: 0 };
     this.chatDirectoryPromise = null;
     this.imageCache = new Map();
-    this.catvuCache = new Map();
     this.lookCache = new Map();
     this.productDetailCache = new Map();
   }
@@ -1670,33 +1669,6 @@ export class ImvuApi {
       });
     }
     return out;
-  }
-
-  async catvuRooms(nick) {
-    const clean = safeNick(nick);
-    if (!clean) return [];
-    const cached = this.catvuCache.get(clean);
-    if (cached && now() - cached.at < 60_000) return cached.rooms;
-    try {
-      const response = await fetch(
-        "https://catvu.live/api/private-room/find?username=" + encodeURIComponent(clean),
-        {
-          headers: { "User-Agent": this.ua, Accept: "application/json" },
-          signal: AbortSignal.timeout(8_000),
-        }
-      );
-      if (!response.ok) return [];
-      const json = await response.json();
-      const rooms = [];
-      for (const room of json?.rooms || []) {
-        const rid = String(room?.roomId || room?.room_id || "");
-        if (/^\d+-\d+$/.test(rid)) rooms.push(rid);
-      }
-      this.catvuCache.set(clean, { at: now(), rooms });
-      return rooms;
-    } catch {
-      return [];
-    }
   }
 
   async findInLists(targetCid, listIds = ["friends", "recent", "explore"], options = {}) {

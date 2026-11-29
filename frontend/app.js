@@ -26,6 +26,7 @@
     reconnectTimer: null,
     reconnectDelay: 1000,
     currentNick: "",
+    ownerNick: "",
     watching: false,
     target: null,
     room: null,
@@ -69,6 +70,7 @@
     connectionText: $("#connectionText"),
     watchForm: $("#watchForm"),
     nickInput: $("#nickInput"),
+    ownerInput: $("#ownerInput"),
     watchBtn: $("#watchBtn"),
     stopBtn: $("#stopBtn"),
     targetBadges: $("#targetBadges"),
@@ -223,6 +225,13 @@
         /* modo privado */
       }
     },
+    remove(key) {
+      try {
+        localStorage.removeItem(key);
+      } catch {
+        /* modo privado */
+      }
+    },
   };
 
   // ---------------- conexao WebSocket ----------------
@@ -272,7 +281,7 @@
       state.reconnectDelay = 1000;
       setConnection("online");
       if (state.watching && state.currentNick) {
-        wsSend({ type: "watch", nick: state.currentNick });
+        wsSend({ type: "watch", nick: state.currentNick, owner: state.ownerNick });
       }
     });
 
@@ -1803,6 +1812,10 @@
       .replace(/^@+/, "")
       .trim()
       .slice(0, 64);
+    const owner = String(els.ownerInput?.value || "")
+      .replace(/^@+/, "")
+      .trim()
+      .slice(0, 64);
 
     if (!nick) {
       els.watchForm.querySelector(".search-box")?.classList.add("shake");
@@ -1813,18 +1826,29 @@
     }
 
     state.currentNick = nick;
+    state.ownerNick = owner.toLowerCase() === nick.toLowerCase() ? "" : owner;
     state.watching = true;
     safeStorage.set("radar:nick", nick);
+    if (state.ownerNick) safeStorage.set("radar:owner", state.ownerNick);
+    else safeStorage.remove("radar:owner");
     resetForWatch(nick);
 
-    if (!wsSend({ type: "watch", nick })) {
+    if (!wsSend({ type: "watch", nick, owner: state.ownerNick })) {
       connect();
     }
+  });
+
+  els.ownerInput?.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    els.watchForm?.requestSubmit?.();
   });
 
   els.stopBtn?.addEventListener("click", () => {
     state.watching = false;
     state.currentNick = "";
+    state.ownerNick = "";
+    safeStorage.remove("radar:owner");
     wsSend({ type: "stop" });
     resetToIdle();
     toast("Monitoramento parado", {
@@ -2262,6 +2286,10 @@
   if (savedNick && els.nickInput && !els.nickInput.value) {
     els.nickInput.value = savedNick;
   }
+  const savedOwner = safeStorage.get("radar:owner");
+  if (savedOwner && els.ownerInput && !els.ownerInput.value) {
+    els.ownerInput.value = savedOwner;
+  }
 
   setConnection("connecting");
   resetToIdle();
@@ -2270,11 +2298,18 @@
     .replace(/^@+/, "")
     .trim()
     .slice(0, 64);
+  const initialOwner = String(params.get("owner") || safeStorage.get("radar:owner") || "")
+    .replace(/^@+/, "")
+    .trim()
+    .slice(0, 64);
+  if (initialOwner && els.ownerInput) els.ownerInput.value = initialOwner;
   if (initialNick) {
     if (els.nickInput) els.nickInput.value = initialNick;
     state.currentNick = initialNick;
+    state.ownerNick = initialOwner.toLowerCase() === initialNick.toLowerCase() ? "" : initialOwner;
     state.watching = true;
     safeStorage.set("radar:nick", initialNick);
+    if (state.ownerNick) safeStorage.set("radar:owner", state.ownerNick);
     resetForWatch(initialNick);
   }
 

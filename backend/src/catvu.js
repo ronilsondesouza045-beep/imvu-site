@@ -13,6 +13,14 @@
 const BASE = "https://catvu.live";
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36";
+// O nginx do catvu responde 403 quando a requisicao nao tem Referer do site.
+// Sem esses headers, /api/private-room/find e o SSE do watch sao bloqueados.
+const SAME_ORIGIN_HEADERS = Object.freeze({
+  "User-Agent": UA,
+  Referer: `${BASE}/`,
+  Origin: BASE,
+  "Sec-Fetch-Site": "same-origin",
+});
 
 const FIND_TTL = 30_000;
 const FIND_CACHE_MAX = 500;
@@ -22,9 +30,21 @@ const findCache = new Map();
 const snapshotCache = new Map();
 let findChain = Promise.resolve();
 let lastFindAt = 0;
+const runtime = {
+  lastFindAt: 0,
+  lastFindOkAt: 0,
+  lastFindMs: 0,
+  lastFindRooms: 0,
+  lastFindError: "",
+  lastDirectStatus: 0,
+};
+
+export function catvuStats() {
+  return { ...runtime };
+}
 
 function preferJina() {
-  return process.env.CATVU_MODE === "jina" || process.env.RENDER === "true";
+  return process.env.CATVU_MODE === "jina";
 }
 
 function parseJinaJson(text) {
@@ -39,24 +59,37 @@ function parseJinaJson(text) {
 }
 
 /**
- * Busca JSON do catvu. No Render o catvu bloqueia o IP e estoura timeout;
- * nesse caso usa o Jina Reader, que acessa o catvu e devolve o JSON em texto.
+ * Busca JSON do catvu. A API e publica, mas exige Referer/Origin do site;
+ * sem isso o nginx devolve 403. O /find pode levar ~20s (guard de 45s no
+ * servidor), entao o timeout curto de antes fazia toda busca cair no Jina,
+ * que o catvu bloqueia. Direto primeiro, Jina so como ultimo recurso.
  */
 async function fetchCatvuJson(url, { timeout = 30_000 } = {}) {
-  // O catvu bloqueia/estoura timeout nos IPs do Render. Lá a requisição
-  // direta é pulada e o Jina Reader faz o proxy (preferJina()).
   if (!preferJina()) {
     try {
+      const directTimeout = Math.max(5_000, Math.min(timeout, 50_000));
       const direct = await fetch(url, {
         headers: {
-          "User-Agent": UA,
-          Accept: "application/json",
+          ...SAME_ORIGIN_HEADERS,
+          Accept: "application/json, text/plain, */*",
+          "Sec-Fetch-Mode": "cors",
+          "Sec-Fetch-Dest": "empty",
         },
-        signal: AbortSignal.timeout(Math.min(timeout, 4_000)),
+        signal: AbortSignal.timeout(directTimeout),
       });
+      runtime.lastDirectStatus = direct.status;
       if (direct.ok) return await direct.json();
-    } catch {
-      /* cai para o Jina */
+      if (process.env.CATVU_DEBUG) {
+        console.error(`[catvu] direct ${url} HTTP ${direct.status}`);
+      }
+    } catch (error) {
+      if (process.env.CATVU_DEBUG) {
+        console.error(`[catvu] direct ${url} falhou:`, error?.message || error);
+      }
+      // Direto estourou o tempo: o catvu esta lento/fora, e o Jina (que ja
+      // bloqueia o catvu) so faria a busca esperar outros 45s. HTTP 403/429
+      // ainda vale tentar o fallback; timeout nao.
+      if (error?.name === "TimeoutError" || error?.name === "AbortError") throw error;
     }
   }
 
@@ -66,7 +99,7 @@ async function fetchCatvuJson(url, { timeout = 30_000 } = {}) {
       "User-Agent": UA,
       Accept: "text/plain",
     },
-    signal: AbortSignal.timeout(timeout),
+    signal: AbortSignal.timeout(Math.min(timeout, 15_000)),
   });
   if (!proxied.ok) throw new Error(`jina HTTP ${proxied.status}`);
   return parseJinaJson(await proxied.text());
@@ -151,7 +184,7 @@ function cacheFind(key, data) {
  * nick -> { cid, online, rooms[], privateRoomCount, hasOccupiedPrivateRoom, hint }
  * Usa cache curto e devolve o ultimo resultado bom em caso de 429/timeout.
  */
-export async function findRooms(nick, { timeout = 10_000, force = false } = {}) {
+export async function findRooms(nick, { timeout = 45_000, force = false } = {}) {
   const clean = String(nick || "").trim();
   if (!clean) return null;
   const key = clean.toLowerCase();
@@ -159,14 +192,13 @@ export async function findRooms(nick, { timeout = 10_000, force = false } = {}) 
   if (!force && cached && Date.now() - cached.at < FIND_TTL) return cached.data;
 
   return scheduleFind(async () => {
+    const startedAt = Date.now();
+    runtime.lastFindAt = startedAt;
     try {
       const json = await fetchCatvuJson(
         `${BASE}/api/private-room/find?username=${encodeURIComponent(clean)}`,
         { timeout }
       );
-      if (process.env.CATVU_DEBUG) {
-        console.error(`[catvu] find ${clean} ok rooms=${Array.isArray(json?.rooms) ? json.rooms.length : 0}`);
-      }
       const rooms = (Array.isArray(json?.rooms) ? json.rooms : [])
         .map(normalizeRoom)
         .filter(Boolean);
@@ -181,11 +213,20 @@ export async function findRooms(nick, { timeout = 10_000, force = false } = {}) 
         hint: String(json?.hint || ""),
         fetchedAt: Date.now(),
       };
+      runtime.lastFindOkAt = Date.now();
+      runtime.lastFindMs = runtime.lastFindOkAt - startedAt;
+      runtime.lastFindRooms = rooms.length;
+      runtime.lastFindError = "";
+      if (process.env.CATVU_DEBUG) {
+        console.error(`[catvu] find ${clean} ok rooms=${rooms.length}`);
+      }
       cacheFind(key, data);
       return data;
     } catch (error) {
+      runtime.lastFindMs = Date.now() - startedAt;
+      runtime.lastFindError = String(error?.message || error);
       if (process.env.CATVU_DEBUG) {
-        console.error(`[catvu] find ${clean} falhou:`, error?.message || error);
+        console.error(`[catvu] find ${clean} falhou:`, runtime.lastFindError);
       }
       return cached ? cached.data : null;
     }
@@ -303,9 +344,11 @@ export function watchRoom(
 
         const response = await fetch(`${BASE}/api/private-room/watch/${encodeURIComponent(rid)}`, {
           headers: {
-            "User-Agent": UA,
+            ...SAME_ORIGIN_HEADERS,
             Accept: "text/event-stream",
             "Cache-Control": "no-cache",
+            "Sec-Fetch-Mode": "cors",
+            "Sec-Fetch-Dest": "empty",
           },
           signal: controller.signal,
         });
