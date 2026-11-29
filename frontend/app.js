@@ -27,6 +27,7 @@
     reconnectDelay: 1000,
     currentNick: "",
     ownerNick: "",
+    roomHint: "",
     watching: false,
     target: null,
     room: null,
@@ -281,7 +282,12 @@
       state.reconnectDelay = 1000;
       setConnection("online");
       if (state.watching && state.currentNick) {
-        wsSend({ type: "watch", nick: state.currentNick, owner: state.ownerNick });
+        wsSend({
+          type: "watch",
+          nick: state.currentNick,
+          owner: state.ownerNick,
+          room: state.roomHint,
+        });
       }
     });
 
@@ -1806,16 +1812,20 @@
 
   // ---------------- eventos ----------------
 
+  function parseRoomHint(value) {
+    const text = String(value || "").replace(/^@+/, "").trim();
+    const roomMatch = text.match(/(\d{3,}-\d{1,})/);
+    if (roomMatch) return { roomId: roomMatch[1], owner: "" };
+    return { roomId: "", owner: text.slice(0, 64) };
+  }
+
   els.watchForm?.addEventListener("submit", (event) => {
     event.preventDefault();
     const nick = String(els.nickInput?.value || "")
       .replace(/^@+/, "")
       .trim()
       .slice(0, 64);
-    const owner = String(els.ownerInput?.value || "")
-      .replace(/^@+/, "")
-      .trim()
-      .slice(0, 64);
+    const hint = parseRoomHint(els.ownerInput?.value);
 
     if (!nick) {
       els.watchForm.querySelector(".search-box")?.classList.add("shake");
@@ -1826,14 +1836,17 @@
     }
 
     state.currentNick = nick;
-    state.ownerNick = owner.toLowerCase() === nick.toLowerCase() ? "" : owner;
+    state.ownerNick = hint.owner.toLowerCase() === nick.toLowerCase() ? "" : hint.owner;
+    state.roomHint = hint.roomId;
     state.watching = true;
     safeStorage.set("radar:nick", nick);
     if (state.ownerNick) safeStorage.set("radar:owner", state.ownerNick);
     else safeStorage.remove("radar:owner");
+    if (state.roomHint) safeStorage.set("radar:room", state.roomHint);
+    else safeStorage.remove("radar:room");
     resetForWatch(nick);
 
-    if (!wsSend({ type: "watch", nick, owner: state.ownerNick })) {
+    if (!wsSend({ type: "watch", nick, owner: state.ownerNick, room: state.roomHint })) {
       connect();
     }
   });
@@ -1848,7 +1861,9 @@
     state.watching = false;
     state.currentNick = "";
     state.ownerNick = "";
+    state.roomHint = "";
     safeStorage.remove("radar:owner");
+    safeStorage.remove("radar:room");
     wsSend({ type: "stop" });
     resetToIdle();
     toast("Monitoramento parado", {
@@ -2287,8 +2302,9 @@
     els.nickInput.value = savedNick;
   }
   const savedOwner = safeStorage.get("radar:owner");
-  if (savedOwner && els.ownerInput && !els.ownerInput.value) {
-    els.ownerInput.value = savedOwner;
+  const savedRoom = safeStorage.get("radar:room");
+  if (els.ownerInput && !els.ownerInput.value) {
+    els.ownerInput.value = savedRoom || savedOwner || "";
   }
 
   setConnection("connecting");
@@ -2298,18 +2314,22 @@
     .replace(/^@+/, "")
     .trim()
     .slice(0, 64);
-  const initialOwner = String(params.get("owner") || safeStorage.get("radar:owner") || "")
-    .replace(/^@+/, "")
-    .trim()
-    .slice(0, 64);
-  if (initialOwner && els.ownerInput) els.ownerInput.value = initialOwner;
+  const initialHint = parseRoomHint(
+    params.get("room") || params.get("owner") || safeStorage.get("radar:room") || safeStorage.get("radar:owner") || ""
+  );
+  if ((initialHint.roomId || initialHint.owner) && els.ownerInput) {
+    els.ownerInput.value = initialHint.roomId || initialHint.owner;
+  }
   if (initialNick) {
     if (els.nickInput) els.nickInput.value = initialNick;
     state.currentNick = initialNick;
-    state.ownerNick = initialOwner.toLowerCase() === initialNick.toLowerCase() ? "" : initialOwner;
+    state.ownerNick =
+      initialHint.owner.toLowerCase() === initialNick.toLowerCase() ? "" : initialHint.owner;
+    state.roomHint = initialHint.roomId;
     state.watching = true;
     safeStorage.set("radar:nick", initialNick);
     if (state.ownerNick) safeStorage.set("radar:owner", state.ownerNick);
+    if (state.roomHint) safeStorage.set("radar:room", state.roomHint);
     resetForWatch(initialNick);
   }
 

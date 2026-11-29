@@ -216,9 +216,10 @@ export class RadarTracker {
       // O find do catvu devolve a sala atual; para sala privada ele vence
       // uma relation presa na My Room e nao pode ser tratado como scanner.
       value === "catvu_private" ||
-      // Sala descoberta pelo nick do dono (fallback para My Room, que o
-      // /find do catvu nao devolve).
-      value === "owner_hint"
+      // Sala descoberta pelo nick do dono ou informada pelo usuario
+      // (fallback para My Room, que o /find do catvu nao devolve).
+      value === "owner_hint" ||
+      value === "manual_room"
     ) {
       return "imq";
     }
@@ -252,9 +253,12 @@ export class RadarTracker {
 
   // ---------------- ciclo de vida do watcher ----------------
 
-  async watch(client, rawNick, { ownerNick = "" } = {}) {
+  async watch(client, rawNick, { ownerNick = "", roomId = "" } = {}) {
     const nick = safeNick(rawNick);
     const owner = safeNick(ownerNick);
+    const manualRoom = /^\d+-\d+$/.test(String(roomId || ""))
+      ? String(roomId)
+      : "";
     if (!nick) {
       client.send({ type: "error", code: "invalid_nick", message: "Digite um nick valido." });
       return;
@@ -296,6 +300,7 @@ export class RadarTracker {
     let track = this.tracks.get(profile.cid);
     if (!track) {
       track = this.createTrack(profile);
+      track.ownerHintNick = owner && owner.toLowerCase() !== nick.toLowerCase() ? owner : "";
       this.tracks.set(profile.cid, track);
       client.track = track;
       client.watchGen = gen;
@@ -310,13 +315,29 @@ export class RadarTracker {
       client.track = track;
       client.watchGen = gen;
       track.watchers.add(client);
+      if (owner && owner.toLowerCase() !== nick.toLowerCase()) track.ownerHintNick = owner;
       this.sendCurrent(client, track);
     }
 
-    if (owner && owner.toLowerCase() !== nick.toLowerCase()) {
-      track.ownerHintNick = owner;
+    if (manualRoom) {
+      this.startManualRoomHint(track, manualRoom, gen);
+    } else if (owner && owner.toLowerCase() !== nick.toLowerCase()) {
       this.startOwnerRoomHint(track, owner, gen);
     }
+  }
+
+  /** Sala informada manualmente pelo usuario (ID ou link). */
+  startManualRoomHint(track, roomId, gen = track.gen) {
+    const id = String(roomId || "");
+    if (!/^\d+-\d+$/.test(id) || !this.isActive(track, gen)) return null;
+    const hint = {
+      roomId: id,
+      name: "Sala privada",
+      isPrivate: true,
+      owner: "",
+      occupancy: 0,
+    };
+    return this.setRoom(track, id, { via: "manual_room", hint, gen });
   }
 
   /**
@@ -333,13 +354,18 @@ export class RadarTracker {
       return null;
     }
 
+    this.emitStatus(track, "loading", `Consultando sala do dono @${clean}...`);
     track.ownerHintPromise = (async () => {
       const fake = { watchGen: 0, track: null, send() {} };
       try {
         await this.watch(fake, clean);
-        if (!fake.track) return false;
+        if (!fake.track) {
+          this.log.info(`[tracker] owner hint ${clean}: dono nao resolvido`);
+          return false;
+        }
+        this.log.info(`[tracker] owner hint ${clean}: aguardando sala do dono`);
 
-        const deadline = now() + 20_000;
+        const deadline = now() + 45_000;
         while (this.isActive(track, gen) && now() < deadline) {
           const ownerTrack = fake.track;
           const ownerRoom = ownerTrack?.room;
@@ -376,6 +402,7 @@ export class RadarTracker {
           }
           await sleep(500);
         }
+        this.log.info(`[tracker] owner hint ${clean}: sala do dono nao apareceu`);
         return false;
       } finally {
         this.unwatch(fake, { silent: true });
@@ -594,6 +621,7 @@ export class RadarTracker {
       target: track.profile,
       nick: track.nick,
       cid: track.cid,
+      owner: track.ownerHintNick || "",
       at: now(),
     };
   }

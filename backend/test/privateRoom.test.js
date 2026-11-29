@@ -124,6 +124,24 @@ test("dono da sala resolve My Room e liga o alvo na sala certa", async () => {
   tracker.destroy();
 });
 
+test("ID de sala informado manualmente entra com catvu watch", async () => {
+  const tracker = makeTracker();
+  const track = makeTrack(tracker, "131461588");
+  track.nick = "Delete";
+  const watched = [];
+  tracker.loadCatvuSnapshot = async () => {};
+  tracker.startCatvuWatch = (_track, rid) => {
+    watched.push(rid);
+  };
+
+  await tracker.startManualRoomHint(track, "140495487-297", 1);
+
+  assert.equal(track.room.roomId, "140495487-297");
+  assert.equal(track.rooms.get("140495487-297").detectedBy, "manual_room");
+  assert.deepEqual(watched, ["140495487-297"]);
+  tracker.destroy();
+});
+
 test("sala privada do catvu substitui My Room presa sem apagar a busca", async () => {
   const tracker = makeTracker();
   const track = makeTrack(tracker);
