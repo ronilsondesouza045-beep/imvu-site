@@ -245,8 +245,11 @@ class GuardianBot {
     }
 
     const trackerUser = clean(process.env.IMVU_USER);
+    const allowSameAccount = /^(1|true|yes|on)$/i.test(
+      String(process.env.BOT_ALLOW_SAME_ACCOUNT || "").trim()
+    );
     if (
-      !process.env.BOT_ALLOW_SAME_ACCOUNT &&
+      !allowSameAccount &&
       credentials.username &&
       trackerUser &&
       credentials.username.toLowerCase() === trackerUser.toLowerCase()
@@ -1310,7 +1313,7 @@ class GuardianBot {
       subscription,
       events: state?.events?.slice(0, 8) || [],
       warning: "",
-      lastError: state?.lastError || "",
+      lastError: state?.lastError || this.lastError || "",
     };
 
     return base;

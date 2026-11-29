@@ -109,6 +109,12 @@ app.get("/health", (_req, res) => {
     cinema: cinema.stats(),
     detective: detective.stats(),
     commands: commands.stats(),
+    autoRoom: {
+      id: AUTO_ROOM_ID,
+      connected: guardianBot.isConnected(AUTO_ROOM_ID),
+      armed: Boolean(guardianBot.rooms.get(AUTO_ROOM_ID)?.armed),
+      lastError: guardianBot.lastError,
+    },
     roomIndex: roomIndex.stats(),
     now: Date.now(),
   });
@@ -125,6 +131,7 @@ app.get("/api/status", (_req, res) => {
       connected: status.connected,
       mode: status.mode,
       aiConfigured: status.aiConfigured,
+      lastError: status.lastError || "",
     },
   });
 });

@@ -32,7 +32,7 @@
       - key: BOT_USERNAME
         sync: false
       - key: BOT_ALLOW_SAME_ACCOUNT
-        sync: false
+        value: "1"
       - key: BOT_SEND_INTERVAL_MS
         value: "1500"
       - key: GUARDIAN_TRIAL_HOURS
