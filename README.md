@@ -246,7 +246,7 @@ O IMQ só manda evento de presença quando o alvo **entra, sai ou troca de sala*
 1. `GET /user/user-<cid>` pode devolver `relations.current_room` (`https://api.imvu.com/room/room-66280412-137`), mas isso **não é garantido para terceiros**: no teste com o cid `140495487` a relação simplesmente não existe no node, nem autenticado. Quando vem, o backend usa na hora.
 2. A fonte principal para sala de terceiro é `GET /room_list/room_list-<botCid>-friends/rooms`, rechecada a cada **5s** (`FRIENDS_HINT_MS`). Se o roster da sala for público, o alvo é confirmado pelo cid. Se for sala privada (roster 403) e o bot tiver **um único amigo**, e esse amigo for o alvo, a única sala da lista é a sala dele — mesmo fallback do `Tracker.kt`.
 3. O IMQ continua sendo a fonte em tempo real de entrada/saída. Tratamos `msg_g2c_create_mount` e `msg_g2c_state_change` nas filas `presence-<cid>`, `presence-<roomId>`, `chat-<roomId>` e `inv:/user/user-<cid>`. Um evento do IMQ apontando outra sala vence a relation quando ela fica presa na My Room do alvo.
-4. O catvu (`find` + snapshot) é fallback para descobrir sala privada ocupada. No Render a busca direta é bloqueada; agora ela usa o **Jina Reader** automaticamente (`RENDER=true`), então o catvu volta a funcionar na nuvem.
+4. O catvu (`find` + snapshot) é fallback para descobrir sala privada ocupada. Se a busca direta for bloqueada no host, o código usa o **Jina Reader** automaticamente quando `RENDER=true`; no Fly a busca direta funciona normalmente.
 5. Se o room node do IMVU vier 403 (sala privada de terceiro), o nome cai para `Sala privada (ID: <roomId>)` e o link direto vira `imvu://room/<roomId>`; os ocupantes vêm do roster autenticado quando liberado, dos eventos `edge:participants` do IMQ e da fila `presence-<roomId>`.
 
 O catvu é rechecado a cada `CATVU_RETRY_MS` apenas enquanto o alvo ainda não foi localizado pela relation, pela lista de amigos, pelas listas oficiais, pelas salas próprias ou pelo probe.
@@ -299,7 +299,7 @@ A aba **🛡️ Ferramentas para Sala** substituiu o antigo módulo de música. 
 - **Sala fixa (auto-join):** com `GUARDIAN_AUTO_ROOM` definido (padrão `394019688-1`, My Room da conta `tropinha2`), o bot entra sozinho nessa sala no boot e volta com backoff se o login/join falhar. Use vazio para desativar.
 - **Assinatura/VIP:** a ativação cria ou renova um registro em SQLite (`backend/data/radar.db`, tabela `assinaturas_guardiao`) por `GUARDIAN_TRIAL_HOURS` (padrão 720 h). Um watchdog verifica a cada 60 s; se a assinatura expirar, o bot sai da sala.
 
-**Busca na internet (Tavily):** crie uma conta gratuita em https://tavily.com, copie a API key em **Dashboard → API Keys** e defina `TAVILY_API_KEY` no `backend/.env` e no Render (serviço **imvu-site-backend** → Environment). Sem a chave, o bot conversa normalmente mas avisa que não conseguiu pesquisar. O free tier da Tavily inclui 1.000 buscas/mês; o engine faz cache de 5 min por query.
+**Busca na internet (Tavily):** crie uma conta gratuita em https://tavily.com, copie a API key em **Dashboard → API Keys** e defina `TAVILY_API_KEY` no `backend/.env` e nos secrets do Fly (`fly secrets set -a imvu-radar-tropinha2`). Sem a chave, o bot conversa normalmente mas avisa que não conseguiu pesquisar. O free tier da Tavily inclui 1.000 buscas/mês; o engine faz cache de 5 min por query.
 
 **Conta:** recomendado usar uma conta separada do rastreador. Para reutilizar a conta do rastreador, defina `BOT_ALLOW_SAME_ACCOUNT=1` e use as mesmas `BOT_USERNAME`/`BOT_PASSWORD`. **Com a mesma conta, o bot não consegue dar boas-vindas a você**: ele ignora o próprio join e as mensagens aparecem no seu avatar. Para ver o welcome automático, use uma conta IMVU separada para o bot (`BOT_USERNAME`/`BOT_PASSWORD`) e mantenha a sua em `IMVU_USER`/`IMVU_PASS`. A conta do bot precisa ser registrada/antiga: contas Guest novas podem ser recusadas no join com `CHAT_PARTICIPANT-011`.
 
@@ -469,16 +469,6 @@ Abra a URL da Vercel. O app conecta em `wss://imvu-radar-tropinha2.fly.dev`.
 
 O backend usa `ws` com uma conexão de longa duração para o IMQ e processos em memória para os watchers. Workers não rodam esse modelo diretamente; para Cloudflare seria necessário reescrever com **Durable Objects** e a API WebSocket do runtime. Para o caminho gratuito e sem reescrita, use **Fly.io**.
 
-### Deploy em um único serviço (opcional)
-
-Para servir frontend e backend juntos no Render:
-
-- Root Directory: raiz do repositório
-- Build Command: `cd backend && npm install`
-- Start Command: `node backend/server.js`
-
-Nesse caso, deixe `frontend/config.js` vazio e abra a URL do Render direto. O backend serve `../frontend` automaticamente.
-
 ---
 
 ## Problemas comuns
@@ -499,7 +489,7 @@ Nesse caso, deixe `frontend/config.js` vazio e abra a URL do Render direto. O ba
 
 - O backend usa **uma** conta IMVU para todas as consultas; os watchers compartilham a mesma sessão e a mesma conexão IMQ.
 - Se o app Android estiver rodando com a mesma conta, os dois logins podem competir pela sessão. Use uma conta dedicada para o backend ou pare o app durante o teste.
-- Não rode o backend local e o backend do Render ao mesmo tempo com a mesma conta: são duas sessões IMQ distintas. Para testar localmente, pare o serviço do Render ou use outra conta.
+- Não rode o backend local e o backend do Fly ao mesmo tempo com a mesma conta: são duas sessões IMQ distintas. Para testar localmente, pare a máquina do Fly (`fly scale count 0 -a imvu-radar-tropinha2`) ou use outra conta.
 - O `imvu://` é exibido em formato legível na interface, mas o botão **Copiar link** copia a versão URL-encoded que o cliente do IMVU espera.
 - O sync inicial tenta, em ordem: `relations.current_room` do usuário (sala atual, inclusive parado) → catvu find (fallback) → lista de amigos do bot → listas oficiais (`friends`, `recent`, `explore`) → salas próprias do alvo → probe das filas IMQ. Depois disso o IMQ manda.
 - Sala privada: a relation `current_room` aponta a sala mesmo sem evento; se o roster do IMVU vier 403, os ocupantes conhecidos vêm dos eventos `edge:participants` do IMQ e o `catvu watch` (quando acessível) complementa o snapshot inicial.
