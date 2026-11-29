@@ -9,7 +9,7 @@ jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
-      - name: Ping Fly backend
+      - name: Ping Render backend
         run: |
-          curl -fsS --max-time 30 https://imvu-radar-tropinha2.fly.dev/health
-          curl -fsS --max-time 30 https://imvu-radar-tropinha2.fly.dev/api/bot/keepalive
+          curl -fsS --max-time 30 https://imvu-site-backend.onrender.com/health
+          curl -fsS --max-time 30 https://imvu-site-backend.onrender.com/api/bot/keepalive

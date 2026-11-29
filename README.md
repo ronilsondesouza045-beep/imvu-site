@@ -5,11 +5,11 @@ Versão web do **IMVU Radar**: qualquer pessoa digita um nick e vê, em tempo re
 ## Online agora
 
 - **Site:** https://ronilsondesouza045-beep.github.io/imvu-site/
-- **Backend (Fly.io):** https://imvu-radar-tropinha2.fly.dev
-- **Health:** https://imvu-radar-tropinha2.fly.dev/health
-- **Painel Fly:** https://fly.io/apps/imvu-radar-tropinha2
+- **Backend (Render):** https://imvu-site-backend.onrender.com
+- **Health:** https://imvu-site-backend.onrender.com/health
+- **Painel Render:** https://dashboard.render.com/web/srv-dc66ne15efls73amo9s0
 
-O backend roda no Fly.io com a configuração `backend/fly.toml` e volume persistente em `/data`. O frontend é publicado no GitHub Pages pelo workflow `.github/workflows/pages.yml` sempre que algo em `frontend/` muda. Para atualizar o site:
+O backend roda no Render (plano free) com auto-deploy desligado para evitar restarts e novo login no IMVU. O frontend é publicado no GitHub Pages pelo workflow `.github/workflows/pages.yml` sempre que algo em `frontend/` muda. Para atualizar o site:
 
 ```powershell
 git push origin main
@@ -246,7 +246,7 @@ O IMQ só manda evento de presença quando o alvo **entra, sai ou troca de sala*
 1. `GET /user/user-<cid>` pode devolver `relations.current_room` (`https://api.imvu.com/room/room-66280412-137`), mas isso **não é garantido para terceiros**: no teste com o cid `140495487` a relação simplesmente não existe no node, nem autenticado. Quando vem, o backend usa na hora.
 2. A fonte principal para sala de terceiro é `GET /room_list/room_list-<botCid>-friends/rooms`, rechecada a cada **5s** (`FRIENDS_HINT_MS`). Se o roster da sala for público, o alvo é confirmado pelo cid. Se for sala privada (roster 403) e o bot tiver **um único amigo**, e esse amigo for o alvo, a única sala da lista é a sala dele — mesmo fallback do `Tracker.kt`.
 3. O IMQ continua sendo a fonte em tempo real de entrada/saída. Tratamos `msg_g2c_create_mount` e `msg_g2c_state_change` nas filas `presence-<cid>`, `presence-<roomId>`, `chat-<roomId>` e `inv:/user/user-<cid>`. Um evento do IMQ apontando outra sala vence a relation quando ela fica presa na My Room do alvo.
-4. O catvu (`find` + snapshot) é fallback para descobrir sala privada ocupada. Se a busca direta for bloqueada no host, o código usa o **Jina Reader** automaticamente quando `RENDER=true`; no Fly a busca direta funciona normalmente.
+4. O catvu (`find` + snapshot) é fallback para descobrir sala privada ocupada. Se a busca direta for bloqueada no host, o código usa o **Jina Reader** automaticamente quando `RENDER=true`; no Render o Jina entra automaticamente.
 5. Se o room node do IMVU vier 403 (sala privada de terceiro), o nome cai para `Sala privada (ID: <roomId>)` e o link direto vira `imvu://room/<roomId>`; os ocupantes vêm do roster autenticado quando liberado, dos eventos `edge:participants` do IMQ e da fila `presence-<roomId>`.
 
 O catvu é rechecado a cada `CATVU_RETRY_MS` apenas enquanto o alvo ainda não foi localizado pela relation, pela lista de amigos, pelas listas oficiais, pelas salas próprias ou pelo probe.
@@ -276,7 +276,7 @@ O sino no header abre o painel **Alertas**:
 
 Se o navegador não suportar Push (ou a assinatura demorar), o painel cai no modo **aba aberta**: as notificações continuam enquanto a aba estiver aberta/minimizada. No iPhone, instale o site na tela inicial (iOS 16.4+) para o push funcionar.
 
-O backend guarda as assinaturas em memória. Se o backend reiniciar, reative os alertas no painel. O workflow `.github/workflows/keepalive.yml` faz um ping no `/health` a cada 5 minutos para manter o Fly aquecido e renovar a presença do bot.
+O backend guarda as assinaturas em memória. Se o backend reiniciar, reative os alertas no painel. O workflow `.github/workflows/keepalive.yml` faz um ping no `/health` a cada 5 minutos para manter o Render acordado e renovar a presença do bot.
 
 ### Mobile
 
@@ -299,7 +299,7 @@ A aba **🛡️ Ferramentas para Sala** substituiu o antigo módulo de música. 
 - **Sala fixa (auto-join):** com `GUARDIAN_AUTO_ROOM` definido (padrão `394019688-1`, My Room da conta `tropinha2`), o bot entra sozinho nessa sala no boot e volta com backoff se o login/join falhar. Use vazio para desativar.
 - **Assinatura/VIP:** a ativação cria ou renova um registro em SQLite (`backend/data/radar.db`, tabela `assinaturas_guardiao`) por `GUARDIAN_TRIAL_HOURS` (padrão 720 h). Um watchdog verifica a cada 60 s; se a assinatura expirar, o bot sai da sala.
 
-**Busca na internet (Tavily):** crie uma conta gratuita em https://tavily.com, copie a API key em **Dashboard → API Keys** e defina `TAVILY_API_KEY` no `backend/.env` e nos secrets do Fly (`fly secrets set -a imvu-radar-tropinha2`). Sem a chave, o bot conversa normalmente mas avisa que não conseguiu pesquisar. O free tier da Tavily inclui 1.000 buscas/mês; o engine faz cache de 5 min por query.
+**Busca na internet (Tavily):** crie uma conta gratuita em https://tavily.com, copie a API key em **Dashboard → API Keys** e defina `TAVILY_API_KEY` no `backend/.env` e nas variáveis de ambiente do Render (serviço `imvu-site-backend`). Sem a chave, o bot conversa normalmente mas avisa que não conseguiu pesquisar. O free tier da Tavily inclui 1.000 buscas/mês; o engine faz cache de 5 min por query.
 
 **Conta:** recomendado usar uma conta separada do rastreador. Para reutilizar a conta do rastreador, defina `BOT_ALLOW_SAME_ACCOUNT=1` e use as mesmas `BOT_USERNAME`/`BOT_PASSWORD`. **Com a mesma conta, o bot não consegue dar boas-vindas a você**: ele ignora o próprio join e as mensagens aparecem no seu avatar. Para ver o welcome automático, use uma conta IMVU separada para o bot (`BOT_USERNAME`/`BOT_PASSWORD`) e mantenha a sua em `IMVU_USER`/`IMVU_PASS`. A conta do bot precisa ser registrada/antiga: contas Guest novas podem ser recusadas no join com `CHAT_PARTICIPANT-011`.
 
@@ -319,9 +319,9 @@ A aba **🛡️ Ferramentas para Sala** substituiu o antigo módulo de música. 
 | `GET` | `/api/bot/status?roomId=391509865-1` | status com escopo da sala; sem `roomId` não expõe sala/contadores |
 | `POST` | `/api/bot/join` | body `{ "roomId": "391509865-1", "modo": "guardiao" }`; loga e entra na sala |
 | `POST` | `/api/bot/leave` | sai da sala e faz logout do bot |
-| `GET` / `POST` | `/api/bot/keepalive` | renova a presença no chat e serve de ping para o Fly |
+| `GET` / `POST` | `/api/bot/keepalive` | renova a presença no chat e serve de ping para o Render |
 
-**Keepalive no Fly:** o `fly.toml` já mantém a máquina ligada 24h. O workflow do GitHub Actions chama `GET /api/bot/keepalive` a cada 5 minutos; um cron externo também funciona. O endpoint também renova a presença do bot. O keepalive interno do IMQ (45 s) mantém a conexão viva enquanto o processo estiver acordado.
+**Keepalive no Render:** o workflow do GitHub Actions chama `GET /api/bot/keepalive` a cada 5 minutos para o Render free não dormir; um cron externo também funciona. O endpoint também renova a presença do bot. O keepalive interno do IMQ (45 s) mantém a conexão viva enquanto o processo estiver acordado.
 
 **Limitações:** o bot precisa de permissão para entrar na sala e o IMVU pode recusar contas Guest novas. Não há áudio, fila de músicas nem comandos `!play`/`!skip`/`!stop` neste módulo.
 
@@ -366,7 +366,7 @@ A aba **🛡️ Ferramentas para Sala** tem duas seções separadas: **Ativar Gu
 3. O alerta é enviado só para o chat da sala do dono; não vai para outras salas nem para o painel de outro `dono_id`.
 4. Na ativação, o bot já manda a localização atual do alvo; depois, a cada mudança de sala, manda o relatório atualizado + fofoca no chat do dono.
 
-> No Fly o volume `/data` persiste entre deploys/restarts; os watches e alvos são restaurados no boot a partir do SQLite.
+> No Render free o disco é efêmero: o SQLite reseta em deploy/restart. O bot volta sozinho para a sala fixa no boot.
 
 ---
 
@@ -402,55 +402,38 @@ Quando o navegador fecha a aba, o servidor remove o watcher, dá unsubscribe nas
 
 ## Deploy gratuito
 
-### Backend no Fly.io (deploy atual)
+### Backend no Render (deploy atual)
 
-1. Instale o `flyctl` e rode `fly auth login`.
-2. Na pasta `backend`, crie o app (uma vez):
-
-```powershell
-fly apps create imvu-radar-tropinha2
-fly volumes create imvu_data --region gru --size 1 --count 1 -a imvu-radar-tropinha2
-```
-
-3. Configure os secrets (nunca vão para o Git):
+1. O serviço `imvu-site-backend` já existe no Render (região Oregon, plano free).
+2. O deploy é manual para evitar restart e novo login no IMVU:
 
 ```powershell
-fly secrets import -a imvu-radar-tropinha2
+render deploys create srv-dc66ne15efls73amo9s0 --confirm --wait
 ```
 
-Passe `IMVU_USER`, `IMVU_PASS`, `BOT_PASSWORD`, `GEMINI_API_KEY`, `TAVILY_API_KEY`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` e, se usar, `TELEGRAM_TOKEN`/`ADMIN_CID`.
-
-4. Deploy:
-
-```powershell
-cd backend
-fly deploy --remote-only --ha=false
-```
-
-5. Teste:
+3. O workflow `.github/workflows/keepalive.yml` chama `/health` e `/api/bot/keepalive` a cada 5 minutos para o Render free não dormir.
+4. Teste:
 
 ```text
-https://imvu-radar-tropinha2.fly.dev/health
+https://imvu-site-backend.onrender.com/health
 ```
 
-O `fly.toml` mantém `min_machines_running = 1` e `auto_stop_machines = false` para o bot ficar 24h. O volume `imvu_data` guarda o SQLite em `/data/radar.db`.
+> O disco do Render free é efêmero: SQLite de alvos/assinatura reseta em deploy/restart. O bot volta sozinho para a sala fixa `394019688-1` (tropinha2) no boot.
 
-> **Trial do Fly:** sem um cartão cadastrado, a máquina de trial para após ~5 minutos (`Trial machine stopping`). Para o bot ficar 24h de verdade, adicione um cartão em https://fly.io/trial. O keepalive do GitHub Actions acorda a máquina, mas isso gera reconexões a cada ciclo e não substitui uma máquina always-on.
-
-> O Render antigo foi removido. Se precisar de fallback, o `render.yaml` continua no repositório, mas o deploy oficial agora é o Fly.
+> O Fly foi desativado. O `fly.toml`/`Dockerfile` continuam no repositório como fallback, mas o deploy oficial é o Render.
 
 ### Frontend no GitHub Pages (deploy atual)
 
 O workflow `.github/workflows/pages.yml` publica `frontend/` em **https://ronilsondesouza045-beep.github.io/imvu-site/** a cada push na `main` que altere o frontend. Não precisa de CLI nem build local.
 
-O `frontend/config.js` aponta para o backend no Fly.io; o CORS `*` permite o site em qualquer host.
+O `frontend/config.js` aponta para o backend no Render; o CORS `*` permite o site em qualquer host.
 
 ### Frontend na Vercel (alternativa)
 
 1. Edite `frontend/config.js`:
 
 ```js
-window.RADAR_BACKEND = "https://imvu-radar-tropinha2.fly.dev";
+window.RADAR_BACKEND = "https://imvu-site-backend.onrender.com";
 ```
 
 2. Na Vercel: **Add New → Project**, importe o repositório.
@@ -458,18 +441,18 @@ window.RADAR_BACKEND = "https://imvu-radar-tropinha2.fly.dev";
 4. Framework Preset: **Other**. Build Command: vazio. Output Directory: `.`.
 5. Deploy. O `vercel.json` já define os headers básicos.
 
-Abra a URL da Vercel. O app conecta em `wss://imvu-radar-tropinha2.fly.dev`.
+Abra a URL da Vercel. O app conecta em `wss://imvu-site-backend.onrender.com`.
 
 ### Frontend na Netlify (alternativa — conta atual sem créditos)
 
-1. Edite `frontend/config.js` com a URL do Fly.
+1. Edite `frontend/config.js` com a URL do Render.
 2. Netlify: **Add new site → Import an existing project**.
 3. Base directory: `frontend`. Publish directory: `.`. Build command: vazio.
 4. Deploy. O `netlify.toml` já está pronto. A conta atual está bloqueada por créditos; use o GitHub Pages.
 
 ### Cloudflare Workers?
 
-O backend usa `ws` com uma conexão de longa duração para o IMQ e processos em memória para os watchers. Workers não rodam esse modelo diretamente; para Cloudflare seria necessário reescrever com **Durable Objects** e a API WebSocket do runtime. Para o caminho gratuito e sem reescrita, use **Fly.io**.
+O backend usa `ws` com uma conexão de longa duração para o IMQ e processos em memória para os watchers. Workers não rodam esse modelo diretamente; para Cloudflare seria necessário reescrever com **Durable Objects** e a API WebSocket do runtime. Para o caminho gratuito e sem reescrita, use **Render**.
 
 ---
 
@@ -491,7 +474,7 @@ O backend usa `ws` com uma conexão de longa duração para o IMQ e processos em
 
 - O backend usa **uma** conta IMVU para todas as consultas; os watchers compartilham a mesma sessão e a mesma conexão IMQ.
 - Se o app Android estiver rodando com a mesma conta, os dois logins podem competir pela sessão. Use uma conta dedicada para o backend ou pare o app durante o teste.
-- Não rode o backend local e o backend do Fly ao mesmo tempo com a mesma conta: são duas sessões IMQ distintas. Para testar localmente, pare a máquina do Fly (`fly scale count 0 -a imvu-radar-tropinha2`) ou use outra conta.
+- Não rode o backend local e o backend do Render ao mesmo tempo com a mesma conta: são duas sessões IMQ distintas. Para testar localmente, pare o serviço no Render ou use outra conta.
 - O `imvu://` é exibido em formato legível na interface, mas o botão **Copiar link** copia a versão URL-encoded que o cliente do IMVU espera.
 - O sync inicial tenta, em ordem: `relations.current_room` do usuário (sala atual, inclusive parado) → catvu find (fallback) → lista de amigos do bot → listas oficiais (`friends`, `recent`, `explore`) → salas próprias do alvo → probe das filas IMQ. Depois disso o IMQ manda.
 - Sala privada: a relation `current_room` aponta a sala mesmo sem evento; se o roster do IMVU vier 403, os ocupantes conhecidos vêm dos eventos `edge:participants` do IMQ e o `catvu watch` (quando acessível) complementa o snapshot inicial.
