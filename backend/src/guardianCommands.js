@@ -649,7 +649,11 @@ function formatarHistorico(nick, entries) {
 
   const extra =
     entries.length > max ? `\n... e mais ${entries.length - max} sala(s).` : "";
-  return `📜 Histórico de ${nick}:\n${linhas.join("\n")}${extra}`;
+  const semHorario = entries.some((item) => !item.seenAt);
+  const nota = semHorario
+    ? '\nℹ️ O IMVU não envia o horário das salas antigas; "há Xh" aparece quando o bot registra a visita.'
+    : "";
+  return `📜 Histórico de ${nick}:\n${linhas.join("\n")}${extra}${nota}`;
 }
 
 function withTimeout(promise, ms) {
