@@ -88,6 +88,8 @@ class GuardianBot {
     this.client = null;
     this.bot = null;
     this.loginPromise = null;
+    this.loginBlockedUntil = 0;
+    this.loginFailures = 0;
     this.username = "";
     this.botDisplayName = "";
     this.lastError = "";
@@ -237,6 +239,13 @@ class GuardianBot {
     if (this.client?.authenticated && this.bot) return this.bot;
     if (this.loginPromise) return this.loginPromise;
 
+    const blockedFor = Number(this.loginBlockedUntil || 0) - Date.now();
+    if (blockedFor > 0) {
+      const seconds = Math.ceil(blockedFor / 1000);
+      this.lastError = `Login do bot em espera por rate limit (${seconds}s).`;
+      throw new Error(this.lastError);
+    }
+
     const credentials = this.credentials();
     if (!credentials.configured) {
       throw new Error(
@@ -265,6 +274,7 @@ class GuardianBot {
 
     this.loginPromise = (async () => {
       let lastError = null;
+      let blocked = false;
       for (const loginName of candidates) {
         const client = new Client();
         try {
@@ -295,19 +305,34 @@ class GuardianBot {
           this.bot = bot;
           this.username = loginName;
           this.lastError = "";
+          this.loginFailures = 0;
+          this.loginBlockedUntil = 0;
           console.log(`[guardian] login ok (${loginName})`);
           return bot;
         } catch (error) {
           lastError = error;
-          console.warn(
-            `[guardian] login falhou (${loginName}): ${error?.message || error}`
-          );
+          const message = String(error?.message || error);
+          console.warn(`[guardian] login falhou (${loginName}): ${message}`);
           try {
             await client.logout();
           } catch {
             /* ignora */
           }
+          if (/\b429\b|too many attempts|rate limit|resource exhausted/i.test(message)) {
+            this.scheduleLoginBackoff();
+            blocked = true;
+            break;
+          }
         }
+      }
+
+      if (blocked) {
+        const seconds = Math.max(
+          1,
+          Math.ceil((Number(this.loginBlockedUntil) - Date.now()) / 1000)
+        );
+        this.lastError = `Login do bot bloqueado por rate limit do IMVU. Nova tentativa em ${seconds}s.`;
+        throw new Error(this.lastError);
       }
 
       this.lastError =
@@ -320,6 +345,18 @@ class GuardianBot {
     });
 
     return this.loginPromise;
+  }
+
+  scheduleLoginBackoff() {
+    this.loginFailures += 1;
+    const delay = Math.min(
+      5 * 60_000 * 2 ** (this.loginFailures - 1),
+      60 * 60_000
+    );
+    this.loginBlockedUntil = Date.now() + delay;
+    console.warn(
+      `[guardian] rate limit no login; pausando ${Math.round(delay / 1000)}s`
+    );
   }
 
   async join(roomId, { modo = "guardiao", resume = false, rejoin = false } = {}) {

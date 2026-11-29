@@ -776,10 +776,19 @@ async function autoRoomTick() {
   if (shuttingDown || !/^\d+-\d+$/.test(AUTO_ROOM_ID)) return;
 
   const state = guardianBot.rooms?.get?.(AUTO_ROOM_ID);
+  const blockedFor = Number(guardianBot.loginBlockedUntil || 0) - Date.now();
   let delay = AUTO_ROOM_CHECK_MS;
 
   if (state?.armed || guardianBot.isConnected(AUTO_ROOM_ID)) {
     autoRoomRetryMs = AUTO_ROOM_BASE_MS;
+  } else if (blockedFor > 0) {
+    // O IMVU pediu pausa no login: nao insiste e acorda quando liberar.
+    delay = Math.max(AUTO_ROOM_BASE_MS, blockedFor);
+    log.warn(
+      `[guardian] auto-join em espera por rate limit; nova tentativa em ${Math.round(
+        delay / 1000
+      )}s`
+    );
   } else {
     try {
       await guardianBot.join(AUTO_ROOM_ID, { modo: "guardiao" });

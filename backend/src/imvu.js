@@ -285,6 +285,8 @@ export class ImvuApi {
     this.lastError = "";
     this.lastStatus = 0;
     this.loginPromise = null;
+    this.loginBlockedUntil = 0;
+    this.loginFailures = 0;
 
     this.userCache = new Map();
     this.userNodeCache = new Map();
@@ -426,6 +428,7 @@ export class ImvuApi {
     }
     if (response.status < 200 || response.status > 299) {
       this.lastError = `login recusado (HTTP ${response.status})`;
+      if (response.status === 429) this.scheduleLoginBackoff();
       return false;
     }
     let env;
@@ -462,12 +465,38 @@ export class ImvuApi {
     this.cid = String(cid);
     this.sessionId = String(sessionId);
     this.loggedIn = true;
+    this.loginFailures = 0;
+    this.loginBlockedUntil = 0;
     this.log.info(`[imvu] login ok cid=${this.cid} session=${this.sessionId.slice(0, 6)}...`);
     return true;
   }
 
+  /**
+   * Rate limit do IMVU (429): pausa o login por 5 min, dobrando ate 60 min.
+   * Sem isso, roomIndex/auto-join insistindo a cada poucos minutos mantem
+   * o bloqueio vivo.
+   */
+  scheduleLoginBackoff() {
+    this.loginFailures += 1;
+    const delay = Math.min(
+      5 * 60_000 * 2 ** (this.loginFailures - 1),
+      60 * 60_000
+    );
+    this.loginBlockedUntil = Date.now() + delay;
+    this.log.warn(
+      `[imvu] rate limit no login; pausando ${Math.round(delay / 1000)}s`
+    );
+  }
+
   async ensureLogin() {
     if (this.loggedIn && this.cid && this.sessionId) return true;
+    const now = Date.now();
+    if (this.loginBlockedUntil > now) {
+      this.lastError = `login em espera por rate limit (${Math.ceil(
+        (this.loginBlockedUntil - now) / 1000
+      )}s)`;
+      return false;
+    }
     if (!this.loginPromise) {
       this.loginPromise = this.login().finally(() => {
         this.loginPromise = null;
