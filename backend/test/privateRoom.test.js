@@ -1,4 +1,4 @@
-import assert from "node:assert/strict";
+﻿import assert from "node:assert/strict";
 import test from "node:test";
 import { RadarTracker } from "../src/tracker.js";
 
@@ -79,69 +79,6 @@ test("catvu privado cria o card da sala de terceiro e inicia snapshot/watch", as
   tracker.destroy();
 });
 
-test("dono da sala resolve My Room e liga o alvo na sala certa", async () => {
-  const tracker = makeTracker();
-  const track = makeTrack(tracker, "131461588");
-  track.nick = "Delete";
-  track.profile.username = "Delete";
-  const watched = [];
-  tracker.loadCatvuSnapshot = async () => {};
-  tracker.startCatvuWatch = (_track, rid) => {
-    watched.push(rid);
-  };
-  tracker.unwatch = () => {};
-  tracker.api.roomInfo = async (rid) => ({
-    roomId: rid,
-    name: "Sala privada de terceiro",
-    privacy: "private",
-    privacy_type: "private",
-    restricted: true,
-    owner: "IR0NI",
-  });
-
-  tracker.watch = async (fake) => {
-    const ownerTrack = {
-      cid: "140495487",
-      nick: "IR0NI",
-      room: {
-        roomId: "140495487-297",
-        name: "",
-        privacy: "public",
-        occupancy: 2,
-      },
-    };
-    fake.track = ownerTrack;
-  };
-
-  const applied = await tracker.startOwnerRoomHint(track, "IR0NI", 1);
-
-  assert.equal(applied, true);
-  assert.equal(track.room.roomId, "140495487-297");
-  assert.equal(track.room.type, "MY_ROOM");
-  assert.equal(track.room.owner, "IR0NI");
-  assert.equal(track.rooms.get("140495487-297").detectedBy, "owner_hint");
-  assert.deepEqual(watched, ["140495487-297"]);
-  tracker.destroy();
-});
-
-test("ID de sala informado manualmente entra com catvu watch", async () => {
-  const tracker = makeTracker();
-  const track = makeTrack(tracker, "131461588");
-  track.nick = "Delete";
-  const watched = [];
-  tracker.loadCatvuSnapshot = async () => {};
-  tracker.startCatvuWatch = (_track, rid) => {
-    watched.push(rid);
-  };
-
-  await tracker.startManualRoomHint(track, "140495487-297", 1);
-
-  assert.equal(track.room.roomId, "140495487-297");
-  assert.equal(track.rooms.get("140495487-297").detectedBy, "manual_room");
-  assert.deepEqual(watched, ["140495487-297"]);
-  tracker.destroy();
-});
-
 test("sala privada do catvu substitui My Room presa sem apagar a busca", async () => {
   const tracker = makeTracker();
   const track = makeTrack(tracker);
@@ -196,5 +133,46 @@ test("sala privada do catvu substitui My Room presa sem apagar a busca", async (
   assert.equal(track.room.roomId, "391509865-99");
   assert.equal(track.currentRoom.id, "391509865-99");
   assert.ok(track.rooms.has("391509865-99"));
+  tracker.destroy();
+});
+test("Tier 3 acha o alvo na sala publica de um amigo", async () => {
+  const tracker = makeTracker();
+  const track = makeTrack(tracker, "131461588");
+  track.nick = "Delete";
+  track.profile.username = "Delete";
+  tracker.api.friendCidsOf = async () => new Set(["140495487"]);
+  tracker.api.currentRoom = async (cid) => (cid === "140495487" ? "391509865-77" : "");
+  tracker.api.roomInfo = async (rid) => ({
+    roomId: rid,
+    name: "Sala publica do amigo",
+    privacy: "public",
+    privacy_type: "public",
+    restricted: false,
+  });
+  tracker.api.roster = async () => [
+    { cid: "131461588", username: "Delete", displayName: "Delete" },
+    { cid: "140495487", username: "IR0NI", displayName: "IR0NI" },
+  ];
+
+  const found = await tracker.checkTargetFriendsRooms(track, 1);
+
+  assert.equal(found, true);
+  assert.ok(track.rooms.has("391509865-77"));
+  assert.equal(track.rooms.get("391509865-77").detectedBy, "target_friends");
+  tracker.destroy();
+});
+
+test("sem sala emite card de rastreamento passivo", () => {
+  const tracker = makeTracker();
+  const track = makeTrack(tracker, "131461588");
+  track.nick = "Delete";
+  const sent = [];
+  track.watchers.add({ send: (message) => sent.push(message) });
+
+  tracker.markLocationHidden(track, "teste");
+
+  assert.equal(sent.some((message) => message.type === "passive_tracking"), true);
+  assert.equal(track.state, "loading");
+  assert.match(track.statusMsg, /passivo/i);
   tracker.destroy();
 });

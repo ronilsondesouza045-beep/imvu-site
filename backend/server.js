@@ -643,10 +643,8 @@ wss.on("connection", (ws, req) => {
           return;
         }
         client.lastWatchAt = at;
-        const ownerNick = safeNick(message.owner || message.ownerNick);
-        const roomId = String(message.room || message.roomId || "").match(/\d{3,}-\d{1,}/)?.[0] || "";
         try {
-          await tracker.watch(client, nick, { ownerNick, roomId });
+          await tracker.watch(client, nick);
         } catch (error) {
           log.error(`[ws] watch falhou: ${error?.stack || error}`);
           client.send({

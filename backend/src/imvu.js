@@ -292,6 +292,7 @@ export class ImvuApi {
     this.room3dCache = new Map();
     this.assetSceneCache = new Map();
     this.friendCidsCache = { at: 0, cids: new Set() };
+    this.friendCidsByUserCache = new Map();
     this.roomMetaCache = new Map();
     this.roomWebMetaCache = new Map();
     this.rosterCache = new Map();
@@ -1636,6 +1637,31 @@ export class ImvuApi {
       if (cid) cids.add(cid);
     }
     this.friendCidsCache = { at: now(), cids };
+    return cids;
+  }
+
+  /**
+   * Amigos de um alvo qualquer. Tier 3 do Radar: com a lista de amigos,
+   * procuramos a sala atual de cada um e confirmamos o alvo pelo roster.
+   */
+  async friendCidsOf(cid, { limit = 200, ttl = 5 * 60_000 } = {}) {
+    const id = String(cid || "");
+    if (!/^\d+$/.test(id) || !this.cid) return new Set();
+    const max = Math.max(1, Math.min(500, Number(limit) || 200));
+    const cached = this.friendCidsByUserCache.get(id);
+    if (cached && now() - cached.at < ttl) return cached.cids;
+
+    const env = await this.getJson(`/user/user-${id}/friends?limit=${max}`).catch(() => null);
+    const den = env?.denormalized;
+    if (!den) return cached?.cids || new Set();
+
+    const cids = new Set();
+    for (const [key, node] of Object.entries(den)) {
+      if (!node?.relations?.viewer_friend && !node?.relations?.friend) continue;
+      const friendCid = cidFromUserUrl(key);
+      if (friendCid && friendCid !== id) cids.add(friendCid);
+    }
+    this.friendCidsByUserCache.set(id, { at: now(), cids });
     return cids;
   }
 

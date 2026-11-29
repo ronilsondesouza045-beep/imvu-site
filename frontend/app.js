@@ -26,8 +26,7 @@
     reconnectTimer: null,
     reconnectDelay: 1000,
     currentNick: "",
-    ownerNick: "",
-    roomHint: "",
+    passive: false,
     watching: false,
     target: null,
     room: null,
@@ -71,7 +70,6 @@
     connectionText: $("#connectionText"),
     watchForm: $("#watchForm"),
     nickInput: $("#nickInput"),
-    ownerInput: $("#ownerInput"),
     watchBtn: $("#watchBtn"),
     stopBtn: $("#stopBtn"),
     targetBadges: $("#targetBadges"),
@@ -282,12 +280,7 @@
       state.reconnectDelay = 1000;
       setConnection("online");
       if (state.watching && state.currentNick) {
-        wsSend({
-          type: "watch",
-          nick: state.currentNick,
-          owner: state.ownerNick,
-          room: state.roomHint,
-        });
+        wsSend({ type: "watch", nick: state.currentNick });
       }
     });
 
@@ -1082,6 +1075,7 @@
         }
         state.rooms = rooms;
         state.room = primary;
+        state.passive = false;
         state.occupants = primary?.occupants?.length
           ? primary.occupants
           : Array.isArray(message.occupants)
@@ -1105,16 +1099,26 @@
         break;
       }
 
-      case "location_hidden":
-        // Compatibilidade com backend antigo: nao mostra mais card de
-        // indisponivel. O watch continua ativo e procurando a sala.
+      case "passive_tracking":
+        state.passive = true;
         if (message.target) state.target = message.target;
         renderTarget();
-        setStatus("loading", "Procurando sala...");
-        renderRoom();
+        setStatus("loading", "Rastreamento passivo ativo");
+        renderRoomsState();
+        renderOccupants();
+        break;
+
+      case "location_hidden":
+        // Compatibilidade com backend antigo.
+        state.passive = true;
+        if (message.target) state.target = message.target;
+        renderTarget();
+        setStatus("loading", "Rastreamento passivo ativo");
+        renderRoomsState();
         break;
 
       case "offline":
+        state.passive = false;
         state.room = null;
         state.rooms = [];
         state.occupants = [];
@@ -1379,7 +1383,13 @@
       renderRoom();
       return;
     }
-    if (state.status === "loading") {
+    if (state.passive) {
+      if (els.roomEmptyTitle) els.roomEmptyTitle.textContent = "🔍 Alvo com localização oculta";
+      if (els.roomEmptyText) {
+        els.roomEmptyText.textContent =
+          "Ativando rastreamento passivo. O Radar vai te avisar na hora em que ele se mover.";
+      }
+    } else if (state.status === "loading") {
       if (els.roomEmptyTitle) els.roomEmptyTitle.textContent = "Procurando sala...";
       if (els.roomEmptyText) {
         els.roomEmptyText.textContent = "Lendo listas oficiais, salas do alvo e canais do IMQ em tempo real.";
@@ -1767,6 +1777,7 @@
     state.room = null;
     state.rooms = [];
     state.occupants = [];
+    state.passive = false;
     state.status = "idle";
     state.statusText = "Aguardando";
     state.watchStartedAt = 0;
@@ -1791,6 +1802,7 @@
     state.room = null;
     state.rooms = [];
     state.occupants = [];
+    state.passive = false;
     state.status = "loading";
     state.statusText = "Conectando...";
     state.watchStartedAt = Date.now();
@@ -1812,20 +1824,12 @@
 
   // ---------------- eventos ----------------
 
-  function parseRoomHint(value) {
-    const text = String(value || "").replace(/^@+/, "").trim();
-    const roomMatch = text.match(/(\d{3,}-\d{1,})/);
-    if (roomMatch) return { roomId: roomMatch[1], owner: "" };
-    return { roomId: "", owner: text.slice(0, 64) };
-  }
-
   els.watchForm?.addEventListener("submit", (event) => {
     event.preventDefault();
     const nick = String(els.nickInput?.value || "")
       .replace(/^@+/, "")
       .trim()
       .slice(0, 64);
-    const hint = parseRoomHint(els.ownerInput?.value);
 
     if (!nick) {
       els.watchForm.querySelector(".search-box")?.classList.add("shake");
@@ -1836,34 +1840,20 @@
     }
 
     state.currentNick = nick;
-    state.ownerNick = hint.owner.toLowerCase() === nick.toLowerCase() ? "" : hint.owner;
-    state.roomHint = hint.roomId;
+    state.passive = false;
     state.watching = true;
     safeStorage.set("radar:nick", nick);
-    if (state.ownerNick) safeStorage.set("radar:owner", state.ownerNick);
-    else safeStorage.remove("radar:owner");
-    if (state.roomHint) safeStorage.set("radar:room", state.roomHint);
-    else safeStorage.remove("radar:room");
     resetForWatch(nick);
 
-    if (!wsSend({ type: "watch", nick, owner: state.ownerNick, room: state.roomHint })) {
+    if (!wsSend({ type: "watch", nick })) {
       connect();
     }
-  });
-
-  els.ownerInput?.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter") return;
-    event.preventDefault();
-    els.watchForm?.requestSubmit?.();
   });
 
   els.stopBtn?.addEventListener("click", () => {
     state.watching = false;
     state.currentNick = "";
-    state.ownerNick = "";
-    state.roomHint = "";
-    safeStorage.remove("radar:owner");
-    safeStorage.remove("radar:room");
+    state.passive = false;
     wsSend({ type: "stop" });
     resetToIdle();
     toast("Monitoramento parado", {
@@ -2301,12 +2291,6 @@
   if (savedNick && els.nickInput && !els.nickInput.value) {
     els.nickInput.value = savedNick;
   }
-  const savedOwner = safeStorage.get("radar:owner");
-  const savedRoom = safeStorage.get("radar:room");
-  if (els.ownerInput && !els.ownerInput.value) {
-    els.ownerInput.value = savedRoom || savedOwner || "";
-  }
-
   setConnection("connecting");
   resetToIdle();
 
@@ -2314,22 +2298,12 @@
     .replace(/^@+/, "")
     .trim()
     .slice(0, 64);
-  const initialHint = parseRoomHint(
-    params.get("room") || params.get("owner") || safeStorage.get("radar:room") || safeStorage.get("radar:owner") || ""
-  );
-  if ((initialHint.roomId || initialHint.owner) && els.ownerInput) {
-    els.ownerInput.value = initialHint.roomId || initialHint.owner;
-  }
   if (initialNick) {
     if (els.nickInput) els.nickInput.value = initialNick;
     state.currentNick = initialNick;
-    state.ownerNick =
-      initialHint.owner.toLowerCase() === initialNick.toLowerCase() ? "" : initialHint.owner;
-    state.roomHint = initialHint.roomId;
+    state.passive = false;
     state.watching = true;
     safeStorage.set("radar:nick", initialNick);
-    if (state.ownerNick) safeStorage.set("radar:owner", state.ownerNick);
-    if (state.roomHint) safeStorage.set("radar:room", state.roomHint);
     resetForWatch(initialNick);
   }
 

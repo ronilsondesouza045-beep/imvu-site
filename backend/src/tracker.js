@@ -1,4 +1,4 @@
-﻿import { ImvuApi, safeNick } from "./imvu.js";
+import { ImvuApi, safeNick } from "./imvu.js";
 import {
   ImqClient,
   isLeftAction,
@@ -30,6 +30,12 @@ const OWN_DEADLINE_MS = envInt("OWN_SCAN_DEADLINE_MS", 12_000);
 // e nao bloqueia o IMQ/current_room.
 const CATVU_TIMEOUT_MS = envInt("CATVU_TIMEOUT_MS", 50_000);
 const CATVU_PRIVATE_RETRY_MS = envInt("CATVU_PRIVATE_RETRY_MS", 60_000);
+// Tier 3: cruza a lista de amigos do alvo com a sala atual de cada um.
+// Cap baixo para nao estourar rate limit do IMVU.
+const TARGET_FRIENDS_LIMIT = envInt("TARGET_FRIENDS_LIMIT", 40);
+const TARGET_FRIENDS_DEADLINE_MS = envInt("TARGET_FRIENDS_DEADLINE_MS", 15_000);
+const TARGET_FRIENDS_CONCURRENCY = envInt("TARGET_FRIENDS_CONCURRENCY", 4);
+const TARGET_FRIENDS_RETRY_MS = envInt("TARGET_FRIENDS_RETRY_MS", 60_000);
 const TARGET_ROOM_SCAN = envInt("TARGET_ROOM_SCAN", 800);
 const PROBE_INTERVAL_MS = envInt("PROBE_INTERVAL_MS", 120_000);
 const PROBE_TIMEOUT_MS = envInt("PROBE_TIMEOUT_MS", 12_000);
@@ -213,13 +219,11 @@ export class RadarTracker {
       value === "myroom" ||
       value.startsWith("imq_") ||
       value === "probe_roster" ||
-      // O find do catvu devolve a sala atual; para sala privada ele vence
-      // uma relation presa na My Room e nao pode ser tratado como scanner.
+      // O find do catvu devolve a sala atual; vence uma relation presa na
+      // My Room e nao pode ser tratado como scanner.
       value === "catvu_private" ||
-      // Sala descoberta pelo nick do dono ou informada pelo usuario
-      // (fallback para My Room, que o /find do catvu nao devolve).
-      value === "owner_hint" ||
-      value === "manual_room"
+      // Tier 3 so entra com roster confirmando o alvo na sala do amigo.
+      value === "target_friends"
     ) {
       return "imq";
     }
@@ -253,12 +257,8 @@ export class RadarTracker {
 
   // ---------------- ciclo de vida do watcher ----------------
 
-  async watch(client, rawNick, { ownerNick = "", roomId = "" } = {}) {
+  async watch(client, rawNick) {
     const nick = safeNick(rawNick);
-    const owner = safeNick(ownerNick);
-    const manualRoom = /^\d+-\d+$/.test(String(roomId || ""))
-      ? String(roomId)
-      : "";
     if (!nick) {
       client.send({ type: "error", code: "invalid_nick", message: "Digite um nick valido." });
       return;
@@ -300,7 +300,6 @@ export class RadarTracker {
     let track = this.tracks.get(profile.cid);
     if (!track) {
       track = this.createTrack(profile);
-      track.ownerHintNick = owner && owner.toLowerCase() !== nick.toLowerCase() ? owner : "";
       this.tracks.set(profile.cid, track);
       client.track = track;
       client.watchGen = gen;
@@ -315,112 +314,8 @@ export class RadarTracker {
       client.track = track;
       client.watchGen = gen;
       track.watchers.add(client);
-      if (owner && owner.toLowerCase() !== nick.toLowerCase()) track.ownerHintNick = owner;
       this.sendCurrent(client, track);
     }
-
-    // `track.gen` e o generation compartilhado do track. Um cliente novo
-    // que se pendura num track existente nao pode usar o watchGen local
-    // (1) para setar sala; isActive() rejeitaria e a sala nunca entraria.
-    const hintGen = track.gen;
-    if (manualRoom) {
-      this.startManualRoomHint(track, manualRoom, hintGen);
-    } else if (owner && owner.toLowerCase() !== nick.toLowerCase()) {
-      this.startOwnerRoomHint(track, owner, hintGen);
-    }
-  }
-
-  /** Sala informada manualmente pelo usuario (ID ou link). */
-  startManualRoomHint(track, roomId, gen = track.gen) {
-    const id = String(roomId || "");
-    if (!/^\d+-\d+$/.test(id) || !this.isActive(track, gen)) return null;
-    const hint = {
-      roomId: id,
-      name: "Sala privada",
-      isPrivate: true,
-      owner: "",
-      occupancy: 0,
-    };
-    return this.setRoom(track, id, { via: "manual_room", hint, gen });
-  }
-
-  /**
-   * Fallback para My Room de terceiro: o /find do catvu nao devolve My Room,
-   * mas o Radar consegue achar a sala atual do DONO via IMQ/current_room.
-   * Quando o dono e informado, usamos a sala dele apenas como ponte; o
-   * catvu watch continua sendo a fonte dos ocupantes (incluindo o alvo).
-   */
-  startOwnerRoomHint(track, ownerNick, gen = track.gen) {
-    const clean = safeNick(ownerNick);
-    if (!clean || clean.toLowerCase() === String(track.nick || "").toLowerCase()) return null;
-    if (track.ownerHintPromise) return track.ownerHintPromise;
-    if (track.room && track.room.roomId !== `${track.cid}-1` && track.room.privacy !== "private") {
-      return null;
-    }
-
-    this.emitStatus(track, "loading", `Consultando sala do dono @${clean}...`);
-    track.ownerHintPromise = (async () => {
-      const fake = { watchGen: 0, track: null, send() {} };
-      try {
-        await this.watch(fake, clean);
-        if (!fake.track) {
-          this.log.info(`[tracker] owner hint ${clean}: dono nao resolvido`);
-          return false;
-        }
-        this.log.info(`[tracker] owner hint ${clean}: aguardando sala do dono`);
-
-        const deadline = now() + 45_000;
-        while (this.isActive(track, gen) && now() < deadline) {
-          const ownerTrack = fake.track;
-          const ownerRoom = ownerTrack?.room;
-          if (ownerRoom?.roomId) {
-            if (track.rooms.has(ownerRoom.roomId)) return true;
-            if (
-              track.room &&
-              track.room.roomId !== `${track.cid}-1` &&
-              track.room.privacy !== "private"
-            ) {
-              return false;
-            }
-
-            const ownerCid = String(ownerTrack.cid || "");
-            const ownRoom = Boolean(ownerCid && ownerRoom.roomId.startsWith(`${ownerCid}-`));
-            const hint = {
-              roomId: ownerRoom.roomId,
-              name: ownerRoom.name || (ownRoom ? "My Room" : ""),
-              isPrivate: ownerRoom.privacy === "private" || ownRoom,
-              owner: clean,
-              occupancy: Number(ownerRoom.occupancy) || 0,
-            };
-            const applied = await this.setRoom(track, ownerRoom.roomId, {
-              via: "owner_hint",
-              hint,
-              gen,
-            });
-            if (applied) {
-              this.log.info(
-                `[tracker] ${track.nick}: sala ${ownerRoom.roomId} via dono ${clean}`
-              );
-            }
-            return applied;
-          }
-          await sleep(500);
-        }
-        this.log.info(`[tracker] owner hint ${clean}: sala do dono nao apareceu`);
-        return false;
-      } finally {
-        this.unwatch(fake, { silent: true });
-      }
-    })()
-      .catch((error) => {
-        this.log.warn(`[tracker] owner hint ${clean} falhou: ${error?.message || error}`);
-        return false;
-      })
-      .finally(() => {
-        track.ownerHintPromise = null;
-      });
-
-    return track.ownerHintPromise;
   }
 
   createTrack(profile) {
@@ -480,8 +375,8 @@ export class RadarTracker {
       pendingJoins: new Set(),
       catvuPrivateLastTry: 0,
       privateProbePromise: null,
-      ownerHintNick: "",
-      ownerHintPromise: null,
+      targetFriendsAt: 0,
+      passiveAt: 0,
       lookHistoryDay: "",
       lookHistoryPromise: null,
       createdAt: now(),
@@ -625,7 +520,6 @@ export class RadarTracker {
       target: track.profile,
       nick: track.nick,
       cid: track.cid,
-      owner: track.ownerHintNick || "",
       at: now(),
     };
   }
@@ -751,15 +645,27 @@ export class RadarTracker {
    * seguem tentando; o frontend apenas mostra "procurando sala".
    */
   markLocationHidden(track, reason = "sala nao exposta nesta leitura") {
-    if (track.rooms.size || track.currentRoom) return;
-    const statusMsg = "Procurando sala...";
-    if (track.state !== "loading" || track.statusMsg !== statusMsg) {
-      track.state = "loading";
-      track.statusMsg = statusMsg;
-      this.broadcast(track, this.statusMessage(track, "loading", statusMsg));
+    if (track.rooms.size) return;
+    const statusMsg = "Rastreamento passivo ativo";
+    track.state = "loading";
+    track.statusMsg = statusMsg;
+    this.broadcast(track, this.statusMessage(track, "loading", statusMsg));
+
+    // O frontend troca o card vazio pelo card de monitoramento. Throttle
+    // para a varredura em background nao floodar o mesmo aviso.
+    if (!track.passiveAt || now() - track.passiveAt > 30_000) {
+      track.passiveAt = now();
+      this.broadcast(track, {
+        type: "passive_tracking",
+        target: track.profile,
+        nick: track.nick,
+        message:
+          "Alvo com localizacao oculta. Ativando rastreamento passivo. O Radar vai avisar na hora em que ele se mover.",
+        at: now(),
+      });
     }
     this.log.info(
-      `[tracker] ${track.nick} (${track.cid}): ${reason}; continuando a busca`
+      `[tracker] ${track.nick} (${track.cid}): ${reason}; rastreamento passivo (IMQ ativo)`
     );
   }
 
@@ -791,10 +697,10 @@ export class RadarTracker {
     // Sonda barata em paralelo: current_room e 1 request e resolve o caso
     // comum sem esperar os 10s nem tocar na varredura publica.
     const relationPromise = this.api.currentRoom(track.cid, 0).catch(() => "");
-    // Sonda privada em paralelo: o /find do catvu pode levar ~20s, mas
-    // devolve a sala de terceiro mesmo sem evento/current_room. Ela nao
-    // bloqueia o fast-path; o resultado entra assim que chegar.
-    this.discoverPrivateRoom(track, { gen, force: true });
+    // Tier 2 em paralelo com o Tier 1: o /find do catvu pode levar ~20s,
+    // mas devolve sala publica/privada sem evento/current_room. O fast-path
+    // ainda vence se current_room/IMQ responderem antes.
+    const catvuProbe = this.discoverViaCatvu(track, { gen, force: true });
 
     const first = await Promise.race([
       imqWaiting.then((found) => ({ fromImq: true, found })),
@@ -836,15 +742,32 @@ export class RadarTracker {
     }
     if (!active()) return;
 
-    // 1) FALLBACK: IMQ silencioso por 10s. A sonda privada ja esta em voo;
-    // as fontes genericas continuam em paralelo para nao atrasar alvo
-    // publico. Se a privada chegar depois, setRoom publica o card na hora.
-    this.log.info(
-      `[IMQ] ${track.nick}: nenhum evento em ${IMQ_GRACE_MS / 1000}s; ativando fallback`
-    );
-    this.emitStatus(track, "loading", "Consultando sala privada e fontes em paralelo...");
+    // Tier 2: catvu pelo nick. Espera o resultado que ja esta em voo.
+    this.emitStatus(track, "loading", "Consultando catvu pelo nick...");
+    if (await catvuProbe) {
+      this.scheduleBackgroundDiscovery(track, gen);
+      return;
+    }
+    if (!active()) return;
+    if (track.rooms.size) {
+      this.scheduleBackgroundDiscovery(track, gen);
+      return;
+    }
 
-    // 2) Fontes baratas: sala dos amigos.
+    // Tier 3: cruza a lista de amigos do alvo e tenta a sala de cada um.
+    this.emitStatus(track, "loading", "Cruzando salas dos amigos do alvo...");
+    if (await this.checkTargetFriendsRooms(track, gen)) {
+      this.scheduleBackgroundDiscovery(track, gen);
+      return;
+    }
+    if (!active()) return;
+
+    // Tier 1/2/3 sem sala: ja ativa o card de rastreamento passivo. As
+    // fontes genericas continuam em background e substituem o card se
+    // encontrarem a sala.
+    this.markLocationHidden(track, "Tier 1/2/3 sem sala encontrada");
+
+    // Fallback extra: sala dos amigos do bot (quando o alvo e o unico amigo).
     this.emitStatus(track, "loading", "IMQ sem eventos; consultando salas dos amigos...");
     if (await this.checkFriendsRoom(track)) {
       this.scheduleBackgroundDiscovery(track, gen);
@@ -852,7 +775,7 @@ export class RadarTracker {
     }
     if (!active()) return;
 
-    // 3) Sondagem IMQ: relation current_room + catvu + filas chat-<cid>-*.
+    // 3) Sondagem IMQ: filas chat-<cid>-* e roster.
     this.emitStatus(track, "loading", "Sondando canais em tempo real...");
     await this.probeTick(track);
     if (!active()) return;
@@ -1017,11 +940,11 @@ export class RadarTracker {
   }
 
   /**
-   * Busca ativa da sala privada atual. O catvu /find devolve a sala mesmo
-   * quando o alvo esta parado e a relation/IMQ nao expoem a sala de terceiro.
-   * Roda uma vez no inicio do watch e e reutilizada pelo probeTick.
+   * Tier 2: busca ativa no catvu. O /find pode devolver sala publica ou
+   * privada mesmo quando a relation/IMQ nao expoem a sala atual.
+   * Roda no inicio do watch e e reutilizada pelo probeTick.
    */
-  async discoverPrivateRoom(track, { gen = track.gen, force = false } = {}) {
+  async discoverViaCatvu(track, { gen = track.gen, force = false } = {}) {
     if (!this.isActive(track, gen)) return false;
     if (track.privateProbePromise) return track.privateProbePromise;
     if (!force && now() - (track.catvuPrivateLastTry || 0) < CATVU_PRIVATE_RETRY_MS) {
@@ -1034,16 +957,14 @@ export class RadarTracker {
         timeout: CATVU_TIMEOUT_MS,
         force: true,
       }).catch((error) => {
-        this.log.warn(
-          `[catvu] busca privada de ${track.nick} falhou: ${error?.message || error}`
-        );
+        this.log.warn(`[catvu] busca de ${track.nick} falhou: ${error?.message || error}`);
         return null;
       });
       if (!result || !this.isActive(track, gen)) return false;
 
-      const privateRooms = result.rooms.filter((room) => room.isPrivate);
-      if (!privateRooms.length) {
-        this.log.info(`[catvu] ${track.nick}: nenhuma sala privada ocupada no find`);
+      const rooms = result.rooms;
+      if (!rooms.length) {
+        this.log.info(`[catvu] ${track.nick}: nenhuma sala no find`);
         return false;
       }
 
@@ -1058,20 +979,15 @@ export class RadarTracker {
       }
 
       this.log.info(
-        `[catvu] ${track.nick}: sala privada encontrada ${privateRooms
-          .map((room) => room.roomId)
-          .join(", ")}`
+        `[catvu] ${track.nick}: sala encontrada ${rooms.map((room) => room.roomId).join(", ")}`
       );
-      return this.applyCatvuResult(
-        track,
-        { ...result, rooms: privateRooms },
-        gen,
-        { allowOverride: Boolean(current) }
-      );
+      return this.applyCatvuResult(track, result, gen, {
+        allowOverride: Boolean(current),
+      });
     })()
       .catch((error) => {
         this.log.warn(
-          `[catvu] descoberta privada de ${track.nick} falhou: ${error?.message || error}`
+          `[catvu] descoberta de ${track.nick} falhou: ${error?.message || error}`
         );
         return false;
       })
@@ -1135,6 +1051,63 @@ export class RadarTracker {
       }
     }
     return false;
+  }
+
+  /**
+   * Tier 3: cross-search dos amigos do alvo. Pega os cids dos amigos e
+   * consulta a sala atual de cada um; se a sala for publica/acessivel e o
+   * roster confirmar o alvo, crava a sala. My Room/privada restrita fica
+   * para o rastreamento passivo.
+   */
+  async checkTargetFriendsRooms(track, gen = track.gen) {
+    if (!this.isActive(track, gen) || track.rooms.size || track.locationHidden) return false;
+    if (now() - (track.targetFriendsAt || 0) < TARGET_FRIENDS_RETRY_MS) return false;
+    track.targetFriendsAt = now();
+
+    const friends = await this.api
+      .friendCidsOf(track.cid, { limit: TARGET_FRIENDS_LIMIT })
+      .catch(() => new Set());
+    if (!this.isActive(track, gen) || !friends.size) return false;
+
+    const ids = [...friends].slice(0, TARGET_FRIENDS_LIMIT);
+    const seenRooms = new Set();
+    const deadline = now() + TARGET_FRIENDS_DEADLINE_MS;
+    let index = 0;
+    let found = false;
+
+    const workers = Array.from(
+      { length: Math.min(TARGET_FRIENDS_CONCURRENCY, ids.length || 1) },
+      async () => {
+        while (!found && now() < deadline) {
+          if (!this.isActive(track, gen)) return;
+          const friendCid = ids[index++];
+          if (!friendCid) return;
+          const rid = await this.api.currentRoom(friendCid, 0).catch(() => "");
+          if (!this.isActive(track, gen) || !rid) return;
+          if (rid === `${track.cid}-1` || seenRooms.has(rid) || track.rooms.has(rid)) continue;
+          seenRooms.add(rid);
+
+          const info = await this.api.roomInfo(rid).catch(() => null);
+          if (!this.isActive(track, gen)) return;
+          if (!info || info.privacy === "private" || info.restricted) continue;
+
+          const people = await this.api.roster(rid, 0).catch(() => []);
+          if (!this.isActive(track, gen)) return;
+          if (!people.some((person) => person.cid === track.cid)) continue;
+
+          found = true;
+          await this.setRoom(track, rid, {
+            seed: people,
+            via: "target_friends",
+            hint: { ...info, roomId: rid },
+            gen,
+          });
+          return;
+        }
+      }
+    );
+    await Promise.all(workers);
+    return found;
   }
 
   /**
@@ -1474,7 +1447,10 @@ export class RadarTracker {
       if (canDiscoverPrivate) {
         // Nao bloqueia o probe do IMQ: o /find pode levar 17-45s e o
         // resultado entra sozinho via setRoom quando chegar.
-        this.discoverPrivateRoom(track, { gen: track.gen }).catch(() => {});
+        this.discoverViaCatvu(track, { gen: track.gen }).catch(() => {});
+      }
+      if (!track.rooms.size && !track.locationHidden) {
+        this.checkTargetFriendsRooms(track, track.gen).catch(() => {});
       }
 
       // Varre as filas chat-<cid>-* mesmo com salas ativas: e assim que
