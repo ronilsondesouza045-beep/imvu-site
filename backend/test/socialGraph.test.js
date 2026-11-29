@@ -152,6 +152,145 @@ test("buscarPorGrafoSocial cai na My Room do amigo sem current_room", async () =
   assert.equal(result.viaFriend.viaMyRoom, true);
 });
 
+test("buscarPorGrafoSocial cai nos seguidores quando amigos dao 403", async () => {
+  const api = {
+    lastStatus: 0,
+    getJson: async (path) => {
+      if (String(path).includes("/friends")) {
+        api.lastStatus = 403;
+        return null;
+      }
+      if (String(path).includes("/subscribers")) {
+        api.lastStatus = 200;
+        return friendsEnvelope("910", [
+          { cid: "66", username: "seguidora66", online: true },
+          { cid: "67", username: "seguidora67", online: false },
+        ]);
+      }
+      return null;
+    },
+    presence: async () => false,
+    currentRoom: async (cid) => (cid === "66" ? "777-1" : ""),
+    roster: async () => [
+      { cid: "910", username: "alvo", displayName: "Alvo" },
+      { cid: "66", username: "seguidora66", displayName: "Seguidora 66" },
+    ],
+    roomInfo: async (rid) => ({
+      roomId: rid,
+      name: "Sala da Seguidora",
+      privacy: "private",
+      owner: "seguidora66",
+      occupancy: 2,
+    }),
+    usernameOf: async () => "seguidora66",
+  };
+
+  const result = await buscarPorGrafoSocial("910", {
+    api,
+    log: { info: () => {}, warn: () => {} },
+    deadlineMs: 10_000,
+  });
+
+  assert.ok(result);
+  assert.equal(result.room.roomId, "777-1");
+  assert.equal(result.room.source, "social_graph_followers");
+  assert.equal(result.room.detectedBy, "social_graph_followers");
+  assert.equal(result.viaFriend.cid, "66");
+});
+
+test("buscarPorGrafoSocial usa My Room do seguidor sem current_room", async () => {
+  const api = {
+    lastStatus: 403,
+    getJson: async (path) => {
+      if (String(path).includes("/friends")) {
+        api.lastStatus = 403;
+        return null;
+      }
+      if (String(path).includes("/subscribers")) {
+        api.lastStatus = 200;
+        return friendsEnvelope("913", [
+          { cid: "77", username: "seguidora77", online: true },
+        ]);
+      }
+      return null;
+    },
+    presence: async () => false,
+    currentRoom: async () => "",
+    roster: async (rid) =>
+      rid === "77-1"
+        ? [
+            { cid: "913", username: "alvo", displayName: "Alvo" },
+            { cid: "77", username: "seguidora77", displayName: "Seguidora 77" },
+          ]
+        : [],
+    roomInfo: async (rid) => ({
+      roomId: rid,
+      name: "My Room",
+      privacy: "private",
+      owner: "seguidora77",
+      occupancy: 2,
+    }),
+    usernameOf: async () => "seguidora77",
+  };
+
+  const result = await buscarPorGrafoSocial("913", {
+    api,
+    log: { info: () => {}, warn: () => {} },
+    deadlineMs: 10_000,
+  });
+
+  assert.ok(result);
+  assert.equal(result.room.roomId, "77-1");
+  assert.equal(result.room.source, "social_graph_followers");
+  assert.equal(result.viaFriend.viaMyRoom, true);
+});
+
+test("buscarPorGrafoSocial limita a 20 seguidores online", async () => {
+  const online = Array.from({ length: 25 }, (_, index) => ({
+    cid: String(100 + index),
+    username: `online${index}`,
+    online: true,
+  }));
+  const offline = Array.from({ length: 5 }, (_, index) => ({
+    cid: String(200 + index),
+    username: `offline${index}`,
+    online: false,
+  }));
+  const roomsChecked = [];
+  const api = {
+    lastStatus: 403,
+    getJson: async (path) => {
+      if (String(path).includes("/friends")) {
+        api.lastStatus = 403;
+        return null;
+      }
+      if (String(path).includes("/subscribers")) {
+        api.lastStatus = 200;
+        return friendsEnvelope("914", [...online, ...offline]);
+      }
+      return null;
+    },
+    presence: async () => false,
+    currentRoom: async (cid) => {
+      roomsChecked.push(cid);
+      return `room-${cid}`.replace("room-", "") + "-1";
+    },
+    roster: async () => [{ cid: "999", username: "outra" }],
+    roomInfo: async () => null,
+    usernameOf: async () => "",
+  };
+
+  const result = await buscarPorGrafoSocial("914", {
+    api,
+    log: { info: () => {}, warn: () => {} },
+    deadlineMs: 15_000,
+  });
+
+  assert.equal(result, null);
+  assert.equal(roomsChecked.length, 20);
+  assert.ok(roomsChecked.every((cid) => Number(cid) < 200));
+});
+
 test("buscarPorGrafoSocial retorna null em 403 da lista de amigos", async () => {
   const logs = [];
   const api = {

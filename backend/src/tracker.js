@@ -233,8 +233,9 @@ export class RadarTracker {
       value === "catvu_private" ||
       // Tier 3 so entra com roster confirmando o alvo na sala do amigo.
       value === "target_friends" ||
-      // Plano C: roster do amigo confirmou o alvo na sala.
-      value === "social_graph"
+      // Plano C: roster do amigo/seguidor confirmou o alvo na sala.
+      value === "social_graph" ||
+      value === "social_graph_followers"
     ) {
       return "imq";
     }
@@ -1137,20 +1138,23 @@ export class RadarTracker {
       if (!this.isActive(track, gen) || !result?.room?.roomId) return false;
       if (track.rooms.size) return true;
 
+      const via = String(
+        result.room.source || result.source || "social_graph"
+      );
       await this.setRoom(track, result.room.roomId, {
         seed: result.occupants,
-        via: "social_graph",
+        via,
         hint: {
           ...result.room,
           roomId: result.room.roomId,
-          source: "social_graph",
+          source: via,
         },
         gen,
       });
       this.log.info(
-        `[social-graph] ${track.nick}: alvo encontrado na sala ${result.room.roomId} via amigo ${
+        `[social-graph] ${track.nick}: alvo encontrado na sala ${result.room.roomId} via ${via} (${
           result.viaFriend?.username || result.viaFriend?.cid || "?"
-        }`
+        })`
       );
       return true;
     })().finally(() => {
@@ -1778,12 +1782,11 @@ export class RadarTracker {
       webLink: `https://www.imvu.com/next/chat/room-${id}/`,
       error: "",
       message: "",
-      source:
-        hint?.source === "social_graph"
-          ? "social_graph"
-          : hint
-            ? "catvu"
-            : "imvu",
+      source: String(hint?.source || "").startsWith("social_graph")
+        ? hint.source
+        : hint
+          ? "catvu"
+          : "imvu",
     };
 
     this.applyCurrentRoom(track, id, {
