@@ -589,24 +589,9 @@ export class RadarTracker {
     };
   }
 
-  locationHiddenMessage(track) {
-    return {
-      type: "location_hidden",
-      target: track.profile,
-      nick: track.nick,
-      title: "Localização Indisponível",
-      message:
-        "Este usuário pode ter desativado a opção 'Show Current Room' no perfil do IMVU. Para permitir o rastreamento, ele precisa ativar essa opção nas configurações de privacidade.",
-      helpUrl: "#ajuda",
-      at: now(),
-    };
-  }
-
   sendCurrent(client, track) {
     client.send(this.watchingMessage(track));
-    if (track.locationHidden) {
-      client.send(this.locationHiddenMessage(track));
-    } else if (track.room) {
+    if (track.room) {
       client.send(this.roomMessage(track));
     }
     client.send(this.statusMessage(track));
@@ -625,25 +610,21 @@ export class RadarTracker {
   }
 
   /**
-   * O IMVU nao expoe a sala de terceiros quando o alvo desliga o
-   * "Show Current Room". Nao adianta continuar batendo em friends/catvu:
-   * marca como indisponivel, avisa o frontend e para o polling de sala.
-   * O IMQ continua assinado e pode reverter isso se um evento trouxer sala.
+   * A sala pode nao aparecer em uma leitura especifica (privacidade ou cache),
+   * mas o watch NAO para. O IMQ continua assinado e as fontes de fallback
+   * seguem tentando; o frontend apenas mostra "procurando sala".
    */
-  markLocationHidden(track, reason = "sala nao exposta pelo IMVU") {
-    // Nunca esconde uma sala que ja temos (principalmente vinda do IMQ).
+  markLocationHidden(track, reason = "sala nao exposta nesta leitura") {
     if (track.rooms.size || track.currentRoom) return;
-    if (track.locationHidden) return;
-    track.locationHidden = true;
-    track.locationHiddenAt = now();
-    track.detectedBy = "hidden";
-    track.state = "hidden";
-    track.statusMsg = "Indisponível";
-    this.log.warn(
-      `[tracker] ${track.nick} (${track.cid}): ${reason}; parando buscas por friends/catvu`
+    const statusMsg = "Procurando sala...";
+    if (track.state !== "loading" || track.statusMsg !== statusMsg) {
+      track.state = "loading";
+      track.statusMsg = statusMsg;
+      this.broadcast(track, this.statusMessage(track, "loading", statusMsg));
+    }
+    this.log.info(
+      `[tracker] ${track.nick} (${track.cid}): ${reason}; continuando a busca`
     );
-    this.broadcast(track, this.locationHiddenMessage(track));
-    this.broadcast(track, this.statusMessage(track, "hidden", track.statusMsg));
   }
 
   // ---------------- sync inicial ----------------

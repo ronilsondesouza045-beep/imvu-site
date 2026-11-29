@@ -31,9 +31,6 @@
     room: null,
     rooms: [],
     occupants: [],
-    locationHidden: false,
-    locationHiddenTitle: "",
-    locationHiddenText: "",
     status: "idle",
     statusText: "Aguardando",
     watchStartedAt: 0,
@@ -92,8 +89,6 @@
     roomEmpty: $("#roomEmpty"),
     roomEmptyTitle: $("#roomEmptyTitle"),
     roomEmptyText: $("#roomEmptyText"),
-    roomHidden: $("#roomHidden"),
-    roomHiddenText: $("#roomHiddenText"),
     roomContent: $("#roomContent"),
     roomsList: $("#roomsList"),
     roomCountBadge: $("#roomCountBadge"),
@@ -1028,9 +1023,6 @@
 
       case "watching":
         state.target = message.target || null;
-        state.locationHidden = false;
-        state.locationHiddenTitle = "";
-        state.locationHiddenText = "";
         if (!state.watchStartedAt) state.watchStartedAt = Date.now();
         els.stopBtn?.classList.remove("hidden");
         if (els.watchBtn) {
@@ -1063,9 +1055,6 @@
         break;
 
       case "room": {
-        state.locationHidden = false;
-        state.locationHiddenTitle = "";
-        state.locationHiddenText = "";
         const previousRoomId = state.room?.roomId || "";
         const rooms = normalizeRooms(message);
         const primaryId = String(message.room?.roomId || rooms[0]?.roomId || "");
@@ -1102,23 +1091,15 @@
       }
 
       case "location_hidden":
-        state.locationHidden = true;
-        state.locationHiddenTitle = message.title || "Localização Indisponível";
-        state.locationHiddenText = message.message || "";
-        state.room = null;
-        state.rooms = [];
-        state.occupants = [];
+        // Compatibilidade com backend antigo: nao mostra mais card de
+        // indisponivel. O watch continua ativo e procurando a sala.
         if (message.target) state.target = message.target;
         renderTarget();
+        setStatus("loading", "Procurando sala...");
         renderRoom();
-        renderOccupants();
-        setStatus("hidden", "Indisponível");
         break;
 
       case "offline":
-        state.locationHidden = false;
-        state.locationHiddenTitle = "";
-        state.locationHiddenText = "";
         state.room = null;
         state.rooms = [];
         state.occupants = [];
@@ -1128,9 +1109,6 @@
         break;
 
       case "room_leave": {
-        state.locationHidden = false;
-        state.locationHiddenTitle = "";
-        state.locationHiddenText = "";
         const leftRoomId = String(message.room?.roomId || "");
         const roomName = roomDisplayName(message.room);
         if (leftRoomId) {
@@ -1386,7 +1364,6 @@
       renderRoom();
       return;
     }
-    if (state.locationHidden) return;
     if (state.status === "loading") {
       if (els.roomEmptyTitle) els.roomEmptyTitle.textContent = "Procurando sala...";
       if (els.roomEmptyText) {
@@ -1578,22 +1555,6 @@
     const room = state.room || rooms[0] || null;
 
     if (!rooms.length) {
-      if (state.locationHidden) {
-        els.roomEmpty?.classList.add("hidden");
-        els.roomContent?.classList.add("hidden");
-        els.roomHidden?.classList.remove("hidden");
-        if (els.roomHiddenText && state.locationHiddenText) {
-          els.roomHiddenText.textContent = state.locationHiddenText;
-        }
-        if (els.roomBackdrop) {
-          els.roomBackdrop.style.backgroundImage = "";
-          els.roomBackdrop.style.opacity = "0";
-        }
-        els.roomCountBadge?.classList.add("hidden");
-        return;
-      }
-
-      els.roomHidden?.classList.add("hidden");
       els.roomEmpty?.classList.remove("hidden");
       els.roomContent?.classList.add("hidden");
       if (els.roomBackdrop) {
@@ -1606,7 +1567,6 @@
       return;
     }
 
-    els.roomHidden?.classList.add("hidden");
     els.roomEmpty?.classList.add("hidden");
     els.roomContent?.classList.remove("hidden");
     renderRoomsGrid();
@@ -1792,9 +1752,6 @@
     state.room = null;
     state.rooms = [];
     state.occupants = [];
-    state.locationHidden = false;
-    state.locationHiddenTitle = "";
-    state.locationHiddenText = "";
     state.status = "idle";
     state.statusText = "Aguardando";
     state.watchStartedAt = 0;
@@ -1819,9 +1776,6 @@
     state.room = null;
     state.rooms = [];
     state.occupants = [];
-    state.locationHidden = false;
-    state.locationHiddenTitle = "";
-    state.locationHiddenText = "";
     state.status = "loading";
     state.statusText = "Conectando...";
     state.watchStartedAt = Date.now();
