@@ -435,6 +435,8 @@ https://imvu-radar-tropinha2.fly.dev/health
 
 O `fly.toml` mantém `min_machines_running = 1` e `auto_stop_machines = false` para o bot ficar 24h. O volume `imvu_data` guarda o SQLite em `/data/radar.db`.
 
+> **Trial do Fly:** sem um cartão cadastrado, a máquina de trial para após ~5 minutos (`Trial machine stopping`). Para o bot ficar 24h de verdade, adicione um cartão em https://fly.io/trial. O keepalive do GitHub Actions acorda a máquina, mas isso gera reconexões a cada ciclo e não substitui uma máquina always-on.
+
 > O Render antigo foi removido. Se precisar de fallback, o `render.yaml` continua no repositório, mas o deploy oficial agora é o Fly.
 
 ### Frontend no GitHub Pages (deploy atual)
