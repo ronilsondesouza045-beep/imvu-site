@@ -7,7 +7,7 @@ Versão web do **IMVU Radar**: qualquer pessoa digita um nick e vê, em tempo re
 - **Site:** https://ronilsondesouza045-beep.github.io/imvu-site/
 - **Backend (Render):** https://imvu-site-backend.onrender.com
 - **Health:** https://imvu-site-backend.onrender.com/health
-- **Painel Render:** https://dashboard.render.com/web/srv-dc66ne15efls73amo9s0
+- **Painel Render:** https://dashboard.render.com/web/srv-dc66rngu01pc73bdq7a0
 
 O backend roda no Render (plano free) com auto-deploy desligado para evitar restarts e novo login no IMVU. O frontend é publicado no GitHub Pages pelo workflow `.github/workflows/pages.yml` sempre que algo em `frontend/` muda. Para atualizar o site:
 
@@ -404,11 +404,11 @@ Quando o navegador fecha a aba, o servidor remove o watcher, dá unsubscribe nas
 
 ### Backend no Render (deploy atual)
 
-1. O serviço `imvu-site-backend` já existe no Render (região Oregon, plano free).
+1. O serviço `imvu-site-backend` já existe no Render (região Virginia, plano free).
 2. O deploy é manual para evitar restart e novo login no IMVU:
 
 ```powershell
-render deploys create srv-dc66ne15efls73amo9s0 --confirm --wait
+render deploys create srv-dc66rngu01pc73bdq7a0 --confirm --wait
 ```
 
 3. O workflow `.github/workflows/keepalive.yml` chama `/health` e `/api/bot/keepalive` a cada 5 minutos para o Render free não dormir.
