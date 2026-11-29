@@ -210,6 +210,49 @@ test("varredura completa acha o alvo na sala publica e para no hit", async () =>
   tracker.destroy();
 });
 
+test("social graph acha alvo em sala privada de amigo e marca source", async () => {
+  const tracker = makeTracker();
+  const track = makeTrack(tracker, "555000");
+
+  tracker.api.getJson = async () => ({
+    denormalized: {
+      "https://api.imvu.com/user/user-555000/friends": {
+        data: { items: ["https://api.imvu.com/user/user-777"] },
+      },
+      "https://api.imvu.com/user/user-777": {
+        data: { username: "amigo", display_name: "Amigo", online: true },
+      },
+    },
+  });
+  tracker.api.friendCidsOf = async () => new Set();
+  tracker.api.presence = async () => false;
+  tracker.api.currentRoom = async () => "999-2";
+  tracker.api.roster = async () => [
+    { cid: "555000", username: "alvo", displayName: "Alvo" },
+    { cid: "777", username: "amigo", displayName: "Amigo" },
+  ];
+  tracker.api.roomInfo = async (rid) => ({
+    roomId: rid,
+    name: "Casa do Amigo",
+    privacy: "private",
+    privacy_type: "private",
+    restricted: true,
+    owner: "amigo",
+    occupancy: 2,
+  });
+  tracker.api.usernameOf = async () => "amigo";
+
+  const ok = await tracker.searchSocialGraph(track, track.gen);
+
+  assert.equal(ok, true);
+  assert.equal(track.room.roomId, "999-2");
+  assert.equal(track.room.source, "social_graph");
+  assert.equal(track.room.owner, "amigo");
+  assert.equal(track.currentRoom.source, "imq");
+  assert.equal(track.rooms.get("999-2").detectedBy, "social_graph");
+  tracker.destroy();
+});
+
 test("allPublicRooms pagina a lista completa e cacheia por 2min", async () => {
   const api = new ImvuApi({ username: "bot", password: "secret", log: silentLog });
   api.cid = "391509865";

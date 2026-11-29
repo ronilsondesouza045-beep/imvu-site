@@ -7,6 +7,7 @@ import {
   parseRoomId,
 } from "./imq.js";
 import { saveLookHistory } from "./lookHistory.js";
+import { buscarPorGrafoSocial } from "./socialGraph.js";
 import {
   findRooms as catvuFind,
   fetchRoomSnapshot as catvuRoomSnapshot,
@@ -34,6 +35,13 @@ const TARGET_FRIENDS_LIMIT = envInt("TARGET_FRIENDS_LIMIT", 40);
 const TARGET_FRIENDS_DEADLINE_MS = envInt("TARGET_FRIENDS_DEADLINE_MS", 15_000);
 const TARGET_FRIENDS_CONCURRENCY = envInt("TARGET_FRIENDS_CONCURRENCY", 4);
 const TARGET_FRIENDS_RETRY_MS = envInt("TARGET_FRIENDS_RETRY_MS", 60_000);
+// Plano C: grafo social dos amigos online. Deadline rigido de 8s para o
+// frontend nunca ficar preso na tela de carregamento.
+const SOCIAL_GRAPH_TIMEOUT_MS = envInt("SOCIAL_GRAPH_TIMEOUT_MS", 8_000);
+const SOCIAL_GRAPH_DEADLINE_MS = Math.max(
+  1_000,
+  SOCIAL_GRAPH_TIMEOUT_MS - 250
+);
 // Tier 4: lista completa de publicas, 10 rosters simultaneos, 15s.
 const FULL_PUBLIC_CONCURRENCY = envInt("FULL_PUBLIC_CONCURRENCY", 15);
 const FULL_PUBLIC_TIMEOUT_MS = envInt("FULL_PUBLIC_TIMEOUT_MS", 15_000);
@@ -224,7 +232,9 @@ export class RadarTracker {
       // My Room e nao pode ser tratado como scanner.
       value === "catvu_private" ||
       // Tier 3 so entra com roster confirmando o alvo na sala do amigo.
-      value === "target_friends"
+      value === "target_friends" ||
+      // Plano C: roster do amigo confirmou o alvo na sala.
+      value === "social_graph"
     ) {
       return "imq";
     }
@@ -807,10 +817,23 @@ export class RadarTracker {
     }
     if (!active()) return;
 
+    // Plano C: grafo social dos amigos online. Último recurso antes da
+    // armadilha IMQ; tem deadline rígido para não prender o frontend.
+    this.emitStatus(
+      track,
+      "loading",
+      "Cruzando grafo social dos amigos online..."
+    );
+    if (await this.searchSocialGraph(track, gen)) {
+      this.scheduleBackgroundDiscovery(track, gen);
+      return;
+    }
+    if (!active()) return;
+
     const publicMiss =
-      "Alvo não encontrado nas salas públicas. Armadilha IMQ ativada.";
+      "Localização oculta. Vasculhamos os amigos online, mas não encontramos. Armadilha IMQ ativada.";
     this.emitStatus(track, "loading", publicMiss);
-    this.markLocationHidden(track, "varredura completa sem sala", publicMiss);
+    this.markLocationHidden(track, "grafo social sem sala", publicMiss);
   }
 
   /**
@@ -1075,6 +1098,57 @@ export class RadarTracker {
     );
     await Promise.all(workers);
     return found;
+  }
+
+  /**
+   * Plano C: grafo social dos amigos online. Roda apenas depois que os
+   * Tiers 1-3 (e a varredura existente) falharam. Hard timeout de 8s.
+   */
+  async searchSocialGraph(track, gen = track.gen) {
+    if (!this.isActive(track, gen) || track.rooms.size || track.locationHidden) {
+      return false;
+    }
+    if (track.socialGraphPromise) return track.socialGraphPromise;
+
+    track.socialGraphPromise = (async () => {
+      const result = await Promise.race([
+        buscarPorGrafoSocial(track.cid, {
+          api: this.api,
+          log: this.log,
+          deadlineMs: SOCIAL_GRAPH_DEADLINE_MS,
+        }),
+        sleep(SOCIAL_GRAPH_TIMEOUT_MS).then(() => null),
+      ]).catch((error) => {
+        this.log.warn(
+          `[social-graph] ${track.nick} abortado: ${error?.message || error}`
+        );
+        return null;
+      });
+
+      if (!this.isActive(track, gen) || !result?.room?.roomId) return false;
+      if (track.rooms.size) return true;
+
+      await this.setRoom(track, result.room.roomId, {
+        seed: result.occupants,
+        via: "social_graph",
+        hint: {
+          ...result.room,
+          roomId: result.room.roomId,
+          source: "social_graph",
+        },
+        gen,
+      });
+      this.log.info(
+        `[social-graph] ${track.nick}: alvo encontrado na sala ${result.room.roomId} via amigo ${
+          result.viaFriend?.username || result.viaFriend?.cid || "?"
+        }`
+      );
+      return true;
+    })().finally(() => {
+      track.socialGraphPromise = null;
+    });
+
+    return track.socialGraphPromise;
   }
 
   /**
@@ -1684,7 +1758,7 @@ export class RadarTracker {
       privacyLabel: initialPrivacy === "private" ? "Privada" : "Pública",
       type: classifyRoomType(track.cid, id, initialPrivacy, hint),
       restricted: initialPrivacy === "private",
-      owner: "",
+      owner: String(hint?.owner || ""),
       occupancy: Array.isArray(seed) ? seed.length : 0,
       capacity: 0,
       render: "",
@@ -1695,7 +1769,12 @@ export class RadarTracker {
       webLink: `https://www.imvu.com/next/chat/room-${id}/`,
       error: "",
       message: "",
-      source: hint ? "catvu" : "imvu",
+      source:
+        hint?.source === "social_graph"
+          ? "social_graph"
+          : hint
+            ? "catvu"
+            : "imvu",
     };
 
     this.applyCurrentRoom(track, id, {

@@ -171,6 +171,7 @@ TAVILY_API_KEY=sua_chave_tavily
 | `ROOM_REFRESH_MS` | leitura de `relations.current_room` para detectar troca de sala (padrão 5000) |
 | `ROSTER_REFRESH_MS` | atualização periódica de metadados/roster da sala atual (padrão 15000) |
 | `FRIENDS_HINT_MS` | consulta da lista de salas dos amigos, fonte para sala de terceiro (padrão 5000) |
+| `SOCIAL_GRAPH_TIMEOUT_MS` | hard timeout do Plano C (grafo social) antes da armadilha IMQ (padrão 8000) |
 | `PRESENCE_TRUST_MS` | janela em que um evento de sala do IMQ vence uma relation presa na My Room (padrão 600000) |
 
 A conta em `IMVU_USER` precisa existir e conseguir logar na API. Use uma conta dedicada; nunca coloque as credenciais no frontend. A conta do bot (`BOT_*`) deve ser, de preferência, **outra** conta, com permissão para entrar na sala onde o Guardião vai atuar. Para reutilizar a conta do rastreador, veja `BOT_ALLOW_SAME_ACCOUNT` na seção do Guardião de Sala.
@@ -488,6 +489,7 @@ O backend usa `ws` com uma conexão de longa duração para o IMQ e processos em
 - Não rode o backend local e o backend do Render ao mesmo tempo com a mesma conta: são duas sessões IMQ distintas. Para testar localmente, pare o serviço no Render ou use outra conta.
 - O `imvu://` é exibido em formato legível na interface, mas o botão **Copiar link** copia a versão URL-encoded que o cliente do IMVU espera.
 - O sync inicial tenta, em ordem: `relations.current_room` do usuário (sala atual, inclusive parado) → catvu find (fallback) → lista de amigos do bot → listas oficiais (`friends`, `recent`, `explore`) → salas próprias do alvo → probe das filas IMQ. Depois disso o IMQ manda.
+- **Plano C (grafo social):** depois de todos os fallbacks, o backend pega a lista de amigos do alvo (cache de 10 min), filtra até 20 amigos online, lê o `current_room` de cada um com concorrência 3 e confere o roster (REST + snapshot do catvu). Tem hard timeout de 8 s (`SOCIAL_GRAPH_TIMEOUT_MS`) e, se achar, o card chega ao frontend com `source: "social_graph"`. Se não achar, o status final é: “Localização oculta. Vasculhamos os amigos online, mas não encontramos. Armadilha IMQ ativada.”
 - Sala privada: a relation `current_room` aponta a sala mesmo sem evento; se o roster do IMVU vier 403, os ocupantes conhecidos vêm dos eventos `edge:participants` do IMQ e o `catvu watch` (quando acessível) complementa o snapshot inicial.
 - O probe assina `chat-<cid>-1..800` e considera fila viva quando o gateway responde `status: 0`. As heurísticas de sala privada seguem o `Tracker.kt`.
 - `MAX_WATCHERS` limita o custo. Cada alvo assina até 800 filas; com muitos alvos simultâneos, aumente apenas se o host aguentar.
