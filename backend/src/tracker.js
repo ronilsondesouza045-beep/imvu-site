@@ -316,6 +316,12 @@ export class RadarTracker {
       client.watchGen = gen;
       track.watchers.add(client);
       this.sendCurrent(client, track);
+      // Track sem sala pode estar em rastreamento passivo/esperando o timer
+      // de 120s. Um novo "Vigiar" precisa rodar a cascata agora, nao reusar
+      // um estado passivo antigo.
+      if (!track.room && !track.rooms.size) {
+        this.startSync(track);
+      }
     }
   }
 
