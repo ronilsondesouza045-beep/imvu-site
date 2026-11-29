@@ -27,6 +27,7 @@
     reconnectDelay: 1000,
     currentNick: "",
     passive: false,
+    passiveMessage: "",
     watching: false,
     target: null,
     room: null,
@@ -426,7 +427,8 @@
       if (els.alertsStatusText) els.alertsStatusText.textContent = text;
     }
 
-    els.enableAlertsBtn?.classList.toggle("hidden", alerts.enabled);
+    const publicRoom = isPublicRoom(state.room);
+    els.enableAlertsBtn?.classList.toggle("hidden", alerts.enabled || publicRoom);
     els.disableAlertsBtn?.classList.toggle("hidden", !alerts.enabled);
     if (els.enableAlertsBtn) els.enableAlertsBtn.disabled = alerts.busy;
     if (els.testAlertBtn) els.testAlertBtn.disabled = alerts.busy;
@@ -435,7 +437,9 @@
 
     if (els.alertsInfo) {
       let info = "";
-      if (alerts.busy) {
+      if (publicRoom) {
+        info = "Sala pública: localização visível, sem alerta no chat.";
+      } else if (alerts.busy) {
         info = "Preparando a assinatura push. Pode levar até 30s...";
       } else if (alerts.enabled) {
         const monitored = alerts.nick || state.currentNick || "nick";
@@ -1056,6 +1060,8 @@
         if (!state.room) {
           setStatus(state.status, state.statusText);
           renderRoomsState();
+        } else if (state.status === "online" && isPublicRoom(state.room)) {
+          setStatus("online", publicRoomStatusText(state.room));
         } else {
           setStatus(state.status, state.statusText);
         }
@@ -1076,6 +1082,7 @@
         state.rooms = rooms;
         state.room = primary;
         state.passive = false;
+        state.passiveMessage = "";
         state.occupants = primary?.occupants?.length
           ? primary.occupants
           : Array.isArray(message.occupants)
@@ -1085,7 +1092,12 @@
         renderTarget();
         renderRoom();
         renderOccupants();
-        setStatus("online", primary ? `Na sala ${roomDisplayName(primary)}` : "Na sala");
+        alertsRender();
+        if (isPublicRoom(primary)) {
+          setStatus("online", publicRoomStatusText(primary));
+        } else {
+          setStatus("online", primary ? `Na sala ${roomDisplayName(primary)}` : "Na sala");
+        }
         if (primary) {
           const roomLabel = `${roomDisplayName(primary)}${
             roomTypeOf(primary) === "PRIVATE" ? " (privada)" : ""
@@ -1101,6 +1113,7 @@
 
       case "passive_tracking":
         state.passive = true;
+        state.passiveMessage = String(message.message || "");
         if (message.target) state.target = message.target;
         renderTarget();
         setStatus("loading", "Rastreamento passivo ativo");
@@ -1124,6 +1137,7 @@
         state.occupants = [];
         renderRoom();
         renderOccupants();
+        alertsRender();
         setStatus("offline", message.message || "Sem sala no momento");
         break;
 
@@ -1137,6 +1151,7 @@
         state.occupants = state.room?.occupants || [];
         renderRoom();
         renderOccupants();
+        alertsRender();
         if (!state.rooms.length) setStatus("offline", "Fora de sala — monitorando...");
         toast(`${message.nick || state.target?.username || "O alvo"} saiu da sala`, {
           kind: "warn",
@@ -1387,6 +1402,7 @@
       if (els.roomEmptyTitle) els.roomEmptyTitle.textContent = "🔍 Alvo com localização oculta";
       if (els.roomEmptyText) {
         els.roomEmptyText.textContent =
+          state.passiveMessage ||
           "Ativando rastreamento passivo. O Radar vai te avisar na hora em que ele se mover.";
       }
     } else if (state.status === "loading") {
@@ -1411,7 +1427,7 @@
   }
 
   const ROOM_TYPE_META = {
-    PUBLIC: { label: "Pública", className: "tag-public" },
+    PUBLIC: { label: "PÚBLICA", className: "tag-public" },
     PRIVATE: { label: "Privada", className: "tag-private" },
     MY_ROOM: { label: "My Room", className: "tag-myroom" },
     AP: { label: "AP", className: "tag-ap" },
@@ -1439,6 +1455,7 @@
   function roomTypeOf(room) {
     const type = String(room?.type || "").toUpperCase();
     if (ROOM_TYPE_META[type]) return type;
+    if (room?.is_public === true) return "PUBLIC";
     const roomId = String(room?.roomId || "");
     if (roomId.endsWith("-1")) return "MY_ROOM";
     if (room?.privacy === "private" || room?.privacyLabel === "Privada") return "PRIVATE";
@@ -1450,7 +1467,7 @@
   }
 
   function roomDisplayName(room) {
-    if (!room) return "—";
+    if (!room) return "-";
     const roomId = String(room.roomId || "").trim();
     const rawName = String(room.name || "").trim();
     const type = roomTypeOf(room);
@@ -1463,7 +1480,22 @@
     if (!genericName) return rawName;
     if (type === "MY_ROOM") return "My Room";
     if (isPrivate) return `Sala Privada (ID: ${roomId || "?"})`;
-    return roomId ? `Sala Pública (ID: ${roomId})` : "—";
+    return roomId ? `Sala Pública (ID: ${roomId})` : "-";
+  }
+
+  function isPublicRoom(room) {
+    return Boolean(room) && (room.is_public === true || roomTypeOf(room) === "PUBLIC");
+  }
+
+  function publicRoomStatusText(room) {
+    const count = Math.max(
+      Number(room?.occupancy) || 0,
+      Number(room?.total) || 0,
+      Array.isArray(room?.occupants) ? room.occupants.length : 0
+    );
+    return `O alvo está na Sala Pública ${roomDisplayName(room)}, com ${count} ${
+      count === 1 ? "pessoa" : "pessoas"
+    }`;
   }
 
   function renderRoomsGrid() {
@@ -1778,6 +1810,7 @@
     state.rooms = [];
     state.occupants = [];
     state.passive = false;
+    state.passiveMessage = "";
     state.status = "idle";
     state.statusText = "Aguardando";
     state.watchStartedAt = 0;
@@ -1803,6 +1836,7 @@
     state.rooms = [];
     state.occupants = [];
     state.passive = false;
+    state.passiveMessage = "";
     state.status = "loading";
     state.statusText = "Conectando...";
     state.watchStartedAt = Date.now();
@@ -1841,6 +1875,7 @@
 
     state.currentNick = nick;
     state.passive = false;
+    state.passiveMessage = "";
     state.watching = true;
     safeStorage.set("radar:nick", nick);
     resetForWatch(nick);
@@ -1854,6 +1889,7 @@
     state.watching = false;
     state.currentNick = "";
     state.passive = false;
+    state.passiveMessage = "";
     wsSend({ type: "stop" });
     resetToIdle();
     toast("Monitoramento parado", {
@@ -2302,6 +2338,7 @@
     if (els.nickInput) els.nickInput.value = initialNick;
     state.currentNick = initialNick;
     state.passive = false;
+    state.passiveMessage = "";
     state.watching = true;
     safeStorage.set("radar:nick", initialNick);
     resetForWatch(initialNick);

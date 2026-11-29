@@ -1,6 +1,7 @@
-﻿import assert from "node:assert/strict";
+import assert from "node:assert/strict";
 import test from "node:test";
 import { RadarTracker } from "../src/tracker.js";
+import { ImvuApi } from "../src/imvu.js";
 
 const silentLog = {
   info() {},
@@ -135,7 +136,7 @@ test("sala privada do catvu substitui My Room presa sem apagar a busca", async (
   assert.ok(track.rooms.has("391509865-99"));
   tracker.destroy();
 });
-test("Tier 3 acha o alvo na sala publica de um amigo", async () => {
+test("busca por amigos do alvo acha sala publica", async () => {
   const tracker = makeTracker();
   const track = makeTrack(tracker, "131461588");
   track.nick = "Delete";
@@ -175,4 +176,56 @@ test("sem sala emite card de rastreamento passivo", () => {
   assert.equal(track.state, "loading");
   assert.match(track.statusMsg, /passivo/i);
   tracker.destroy();
+});
+test("Tier 4 acha o alvo na top 30 publica e para no hit", async () => {
+  const tracker = makeTracker();
+  const track = makeTrack(tracker, "131461588");
+  track.nick = "Delete";
+  track.profile.username = "Delete";
+  tracker.api.topPublicRooms = async () => [
+    { rid: "391509865-71", name: "The Bunny Room", occupancy: 80, privacy: "public" },
+    { rid: "391509865-72", name: "Outra sala", occupancy: 70, privacy: "public" },
+  ];
+  tracker.api.roomInfo = async (rid) => ({
+    roomId: rid,
+    name: rid === "391509865-72" ? "Outra sala" : "The Bunny Room",
+    privacy: "public",
+    privacy_type: "public",
+    restricted: false,
+  });
+  tracker.api.roster = async (rid) =>
+    rid === "391509865-72"
+      ? [
+          { cid: "131461588", username: "Delete", displayName: "Delete" },
+          { cid: "140495487", username: "IR0NI", displayName: "IR0NI" },
+        ]
+      : [];
+
+  const found = await tracker.scanTopPublicRooms(track, 1);
+
+  assert.equal(found, true);
+  assert.ok(track.rooms.has("391509865-72"));
+  assert.equal(track.rooms.get("391509865-72").detectedBy, "top_public");
+  assert.equal(tracker.roomPayload(track.rooms.get("391509865-72")).is_public, true);
+  tracker.destroy();
+});
+
+test("topPublicRooms cacheia a lista por 10s", async () => {
+  const api = new ImvuApi({ username: "bot", password: "secret", log: silentLog });
+  api.cid = "391509865";
+  let calls = 0;
+  api.getJson = async () => {
+    calls += 1;
+    return {};
+  };
+  api.roomEntriesFromResponse = () => [
+    { rid: "391509865-71", name: "The Bunny Room", privacy: "public", occupancy: 80 },
+  ];
+
+  const first = await api.topPublicRooms({ limit: 30 });
+  const second = await api.topPublicRooms({ limit: 30 });
+
+  assert.equal(calls, 1);
+  assert.equal(first[0].name, "The Bunny Room");
+  assert.equal(second[0].rid, "391509865-71");
 });

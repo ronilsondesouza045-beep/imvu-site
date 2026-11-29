@@ -299,6 +299,8 @@ export class ImvuApi {
     this.roomListCache = new Map();
     this.roomListEntriesCache = new Map();
     this.publicRoomsCache = { at: 0, rooms: [], requested: 0 };
+    this.topPublicRoomsCache = { at: 0, rooms: [] };
+    this.topPublicRoomsPromise = null;
     this.chatDirectoryCache = { at: 0, rooms: [], requested: 0 };
     this.chatDirectoryPromise = null;
     this.imageCache = new Map();
@@ -1616,6 +1618,55 @@ export class ImvuApi {
     );
     this.publicRoomsCache = { at: now(), rooms, requested: limit };
     return rooms.slice(0, limit);
+  }
+
+  /**
+   * Tier 4: top N salas publicas por ocupacao, com cache curto (10s).
+   * Usa explore/rooms direto; se o endpoint vier vazio, cai para a lista
+   * publica normal (tambem cacheada).
+   */
+  async topPublicRooms({ limit = 30, ttl = 10_000 } = {}) {
+    if (!this.cid) return [];
+    const max = Math.max(1, Math.min(100, Number(limit) || 30));
+    const cached = this.topPublicRoomsCache;
+    if (cached?.at && now() - cached.at < ttl) {
+      return cached.rooms.slice(0, max);
+    }
+    if (this.topPublicRoomsPromise) return this.topPublicRoomsPromise;
+
+    this.topPublicRoomsPromise = (async () => {
+      let entries = [];
+      try {
+        const env = await this.getJson(
+          `/room_list/room_list-${this.cid}-explore/rooms?room_type=chat&start_index=0&limit=${max}`
+        );
+        entries = this.roomEntriesFromResponse(env);
+      } catch {
+        entries = [];
+      }
+      if (!entries.length) {
+        entries = await this.publicRoomCandidates({ limit: Math.max(120, max) }).catch(() => []);
+      }
+
+      const rooms = entries
+        .filter((entry) => {
+          if (!entry?.rid || !/^\d+-\d+$/.test(entry.rid)) return false;
+          return String(entry.privacy || "").toLowerCase() !== "private";
+        })
+        .sort(
+          (a, b) =>
+            (Number(b.occupancy) || 0) - (Number(a.occupancy) || 0) ||
+            String(a.name || "").localeCompare(String(b.name || ""), "pt-BR")
+        )
+        .slice(0, max);
+
+      this.topPublicRoomsCache = { at: now(), rooms };
+      return rooms;
+    })().finally(() => {
+      this.topPublicRoomsPromise = null;
+    });
+
+    return this.topPublicRoomsPromise;
   }
 
   /**

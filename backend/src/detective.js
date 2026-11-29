@@ -39,6 +39,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  */
 export function isPrivateDetectiveRoom(room) {
   if (!room?.roomId) return false;
+  if (room.is_public === true) return false;
   const privacy = String(room.privacy_type || room.privacy || "")
     .trim()
     .toLowerCase();

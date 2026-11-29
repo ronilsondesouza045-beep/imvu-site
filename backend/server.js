@@ -464,6 +464,7 @@ app.get("/api/sala-2d/:roomId", async (req, res) => {
         name: info.name || `Sala ${roomId}`,
         privacy: info.privacy,
         privacyLabel: info.privacyLabel,
+        is_public: info.privacy !== "private",
         owner: info.owner,
         occupancy: Math.max(Number(info.occupancy) || 0, occupants.length),
         capacity: info.capacity,
