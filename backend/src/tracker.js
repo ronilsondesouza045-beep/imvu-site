@@ -714,6 +714,9 @@ export class RadarTracker {
     // mas devolve sala publica/privada sem evento/current_room. O fast-path
     // ainda vence se current_room/IMQ responderem antes.
     const catvuProbe = this.discoverViaCatvu(track, { gen, force: true });
+    // Em paralelo: amigos do alvo costumam expor a sala publica que o
+    // current_room do alvo esconde (ex.: evento em sala de um amigo).
+    const friendProbe = this.checkTargetFriendsRooms(track, gen).catch(() => false);
 
     const first = await Promise.race([
       imqWaiting.then((found) => ({ fromImq: true, found })),
@@ -766,6 +769,14 @@ export class RadarTracker {
       this.scheduleBackgroundDiscovery(track, gen);
       return;
     }
+
+    // Amigos do alvo: sala publica de um amigo/evento.
+    this.emitStatus(track, "loading", "Cruzando salas dos amigos do alvo...");
+    if (await friendProbe) {
+      this.scheduleBackgroundDiscovery(track, gen);
+      return;
+    }
+    if (!active()) return;
 
     // Tier 4: top 30 públicas por ocupação. Uma única lista cacheada
     // (10s) e no máximo 5 rosters simultâneos; para no primeiro hit.
