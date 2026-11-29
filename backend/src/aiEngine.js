@@ -869,9 +869,22 @@ export async function gerarResposta(
       const reply = sanitizeReply(result.response.text?.() || "");
       if (!reply) throw new Error("Gemini retornou resposta vazia");
 
+      let finalReply = reply;
+      if (
+        alvoSocial &&
+        socialData?.link &&
+        !finalReply.includes(socialData.link)
+      ) {
+        const sufixo = ` Perfil no IMVU: ${socialData.link}`;
+        const base = finalReply
+          .slice(0, Math.max(0, 300 - sufixo.length))
+          .trim();
+        finalReply = `${base}${sufixo}`;
+      }
+
       activeModelIndex = index;
-      salvarHistorico(userKey, texto, reply);
-      return reply;
+      salvarHistorico(userKey, texto, finalReply);
+      return finalReply;
     } catch (error) {
       lastError = error;
       const message = error?.message || String(error);
