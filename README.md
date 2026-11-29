@@ -299,6 +299,17 @@ A aba **🛡️ Ferramentas para Sala** substituiu o antigo módulo de música. 
 - **Sala fixa (auto-join):** com `GUARDIAN_AUTO_ROOM` definido (padrão `394019688-1`, My Room da conta `tropinha2`), o bot entra sozinho nessa sala no boot e volta com backoff se o login/join falhar. Use vazio para desativar.
 - **Assinatura/VIP:** a ativação cria ou renova um registro em SQLite (`backend/data/radar.db`, tabela `assinaturas_guardiao`) por `GUARDIAN_TRIAL_HOURS` (padrão 720 h). Um watchdog verifica a cada 60 s; se a assinatura expirar, o bot sai da sala.
 
+**Comandos no chat:**
+
+| Comando | O que faz |
+|---|---|
+| `!vigiar [nick]` | Salva o alvo na sala e liga o monitoramento 24h. |
+| `!localizar [nick]` | Mostra a sala atual, privacidade e ocupantes. |
+| `!parar [nick]` | Remove o alvo do monitoramento. |
+| `!historico [nick]` | Mostra até 10 salas recentes, com “há 2h”, “há 1h” quando o backend observou a visita. |
+
+O `!historico` cruza três fontes: a tabela `historico_salas` (alimentada pelo índice de salas públicas a cada 3 min e pelo tracker dos alvos vigiados), a tabela antiga de visitas e o `recent_rooms` do IMVU. O IMVU só entrega `recent_rooms` para a própria conta logada (o rastreador), então para os outros nicks o histórico cresce conforme o backend vê a pessoa nas salas públicas ou enquanto ela está sendo vigiada.
+
 **Busca na internet (Tavily):** crie uma conta gratuita em https://tavily.com, copie a API key em **Dashboard → API Keys** e defina `TAVILY_API_KEY` no `backend/.env` e nas variáveis de ambiente do Render (serviço `imvu-site-backend`). Sem a chave, o bot conversa normalmente mas avisa que não conseguiu pesquisar. O free tier da Tavily inclui 1.000 buscas/mês; o engine faz cache de 5 min por query.
 
 **Conta:** recomendado usar uma conta separada do rastreador. Para reutilizar a conta do rastreador, defina `BOT_ALLOW_SAME_ACCOUNT=1` e use as mesmas `BOT_USERNAME`/`BOT_PASSWORD`. **Com a mesma conta, o bot não consegue dar boas-vindas a você**: ele ignora o próprio join e as mensagens aparecem no seu avatar. Para ver o welcome automático, use uma conta IMVU separada para o bot (`BOT_USERNAME`/`BOT_PASSWORD`) e mantenha a sua em `IMVU_USER`/`IMVU_PASS`. A conta do bot precisa ser registrada/antiga: contas Guest novas podem ser recusadas no join com `CHAT_PARTICIPANT-011`.
