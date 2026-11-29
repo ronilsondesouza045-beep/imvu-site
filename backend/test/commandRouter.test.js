@@ -84,6 +84,7 @@ test("detectarBuscaSocial extrai o alvo de pedidos de perfil", () => {
 test("detectarBuscaSocial ignora conversa normal", () => {
   assert.equal(detectarBuscaSocial("quem tá aqui?"), "");
   assert.equal(detectarBuscaSocial("quem é o dono da sala?"), "");
+  assert.equal(detectarBuscaSocial("quem é a pessoa que entrou?"), "");
   assert.equal(detectarBuscaSocial("bom dia, guardião!"), "");
 });
 
