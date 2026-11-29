@@ -5,7 +5,11 @@ import {
   extractNickFromQuestion,
   isRadarQuestion,
 } from "../src/commandRouter.js";
-import { buildSystemPrompt } from "../src/aiEngine.js";
+import {
+  buildSystemPrompt,
+  detectarBuscaSocial,
+  extrairInstagram,
+} from "../src/aiEngine.js";
 
 test("parseCommand reconhece os quatro comandos", () => {
   assert.deepEqual(
@@ -65,4 +69,41 @@ test("buildSystemPrompt funciona sem contexto (conversa normal)", () => {
   const prompt = buildSystemPrompt();
   assert.match(prompt, /Guardião/);
   assert.doesNotMatch(prompt, /Contexto do radar/);
+});
+
+test("detectarBuscaSocial extrai o alvo de pedidos de perfil", () => {
+  assert.equal(detectarBuscaSocial("quem é lsaory?"), "lsaory");
+  assert.equal(detectarBuscaSocial("acha o instagram da Maria"), "Maria");
+  assert.equal(
+    detectarBuscaSocial("me manda o link do imvu do Joao"),
+    "Joao"
+  );
+  assert.equal(detectarBuscaSocial("localiza o perfil de ir0ni"), "ir0ni");
+});
+
+test("detectarBuscaSocial ignora conversa normal", () => {
+  assert.equal(detectarBuscaSocial("quem tá aqui?"), "");
+  assert.equal(detectarBuscaSocial("quem é o dono da sala?"), "");
+  assert.equal(detectarBuscaSocial("bom dia, guardião!"), "");
+});
+
+test("extrairInstagram acha o handle na URL", () => {
+  assert.deepEqual(
+    extrairInstagram(
+      "Resultado: https://www.instagram.com/maria_oficial/ e instagram.com/joao123"
+    ),
+    ["maria_oficial", "joao123"]
+  );
+  assert.deepEqual(extrairInstagram("sem instagram aqui"), []);
+});
+
+test("buildSystemPrompt inclui contexto social e link do IMVU", () => {
+  const prompt = buildSystemPrompt(
+    null,
+    "",
+    "Alvo: Maria\nLink oficial do perfil IMVU: https://www.imvu.com/next/u/Maria/\nInstagram: não encontrado."
+  );
+  assert.match(prompt, /perfil\/redes sociais/);
+  assert.match(prompt, /https:\/\/www\.imvu\.com\/next\/u\//);
+  assert.match(prompt, /Instagram/);
 });
