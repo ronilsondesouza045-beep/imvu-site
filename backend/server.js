@@ -20,9 +20,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 8080;
 const MAX_WATCHERS = Math.max(1, Number(process.env.MAX_WATCHERS) || 20);
 // Sala fixa do Guardiao: o bot entra sozinho e volta se cair.
-// 391509865-1 = My Room da conta tropinha1 (Guest_tropinha1).
+// 394019688-1 = My Room da conta tropinha2 (Guest_tropinha2).
 const AUTO_ROOM_ID = String(
-  process.env.GUARDIAN_AUTO_ROOM || "391509865-1"
+  process.env.GUARDIAN_AUTO_ROOM || "394019688-1"
 ).trim();
 const AUTO_ROOM_BASE_MS = 60_000;
 const AUTO_ROOM_CHECK_MS = 5 * 60_000;
@@ -324,7 +324,7 @@ app.post("/api/bot/leave", async (req, res) => {
   }
 });
 
-// Ping externo (ex.: cron-job.org) para manter o Render acordado 24h.
+// Ping externo (ex.: cron-job.org) para manter o Fly acordado 24h.
 app.get("/api/bot/keepalive", keepaliveHandler);
 app.post("/api/bot/keepalive", keepaliveHandler);
 

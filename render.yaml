@@ -7,7 +7,8 @@
     buildCommand: npm install --omit=dev
     startCommand: npm start
     healthCheckPath: /health
-    autoDeploy: true
+    # Deploy oficial agora e Fly.io (backend/fly.toml).
+    autoDeploy: false
     envVars:
       - key: NODE_VERSION
         value: "22"
@@ -38,7 +39,7 @@
       - key: GUARDIAN_TRIAL_HOURS
         value: "720"
       - key: GUARDIAN_AUTO_ROOM
-        value: "391509865-1"
+        value: "394019688-1"
       - key: GUARDIAN_COOLDOWN_MS
         value: "5000"
       - key: GEMINI_API_KEY

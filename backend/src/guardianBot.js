@@ -1259,7 +1259,7 @@ class GuardianBot {
     state.rejoinTimer.unref?.();
   }
 
-  /** Renova a presença no chat e serve de ping para o keepalive do Render. */
+  /** Renova a presença no chat e serve de ping para o keepalive do Fly. */
   async keepalive() {
     // O @imvu/bot mantém o keepalive de cada ChatSession (45s).
     return this.status();

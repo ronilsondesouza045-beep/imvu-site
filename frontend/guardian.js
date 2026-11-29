@@ -192,7 +192,7 @@
       status.aiConfigured === false
         ? "IA do Gemini não configurada: adicione GEMINI_API_KEY no backend/.env e reinicie o backend."
         : status.webSearchConfigured === false
-          ? "Busca web (Tavily) não configurada: adicione TAVILY_API_KEY no backend/.env e no Render."
+          ? "Busca web (Tavily) não configurada: adicione TAVILY_API_KEY no backend/.env e no Fly."
           : "";
     const combinedWarning = [status.warning, aiWarning].filter(Boolean).join(" ");
 

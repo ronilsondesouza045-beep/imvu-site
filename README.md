@@ -5,11 +5,11 @@ Versão web do **IMVU Radar**: qualquer pessoa digita um nick e vê, em tempo re
 ## Online agora
 
 - **Site:** https://ronilsondesouza045-beep.github.io/imvu-site/
-- **Backend:** https://imvu-site-backend.onrender.com
-- **Health:** https://imvu-site-backend.onrender.com/health
-- **Painel Render:** https://dashboard.render.com/web/srv-dc5fij61egvs73bp36r0
+- **Backend (Fly.io):** https://imvu-radar-tropinha2.fly.dev
+- **Health:** https://imvu-radar-tropinha2.fly.dev/health
+- **Painel Fly:** https://fly.io/apps/imvu-radar-tropinha2
 
-O Render faz auto-deploy do backend a cada push na `main`. O frontend é publicado no GitHub Pages pelo workflow `.github/workflows/pages.yml` sempre que algo em `frontend/` muda. Para atualizar o site:
+O backend roda no Fly.io com a configuração `backend/fly.toml` e volume persistente em `/data`. O frontend é publicado no GitHub Pages pelo workflow `.github/workflows/pages.yml` sempre que algo em `frontend/` muda. Para atualizar o site:
 
 ```powershell
 git push origin main
@@ -276,7 +276,7 @@ O sino no header abre o painel **Alertas**:
 
 Se o navegador não suportar Push (ou a assinatura demorar), o painel cai no modo **aba aberta**: as notificações continuam enquanto a aba estiver aberta/minimizada. No iPhone, instale o site na tela inicial (iOS 16.4+) para o push funcionar.
 
-O backend guarda as assinaturas em memória. Se o Render reiniciar, reative os alertas no painel. O workflow `.github/workflows/keepalive.yml` faz um ping no `/health` a cada 5 minutos para evitar que o Render free durma; ele usa os minutos gratuitos de Actions de repositório público.
+O backend guarda as assinaturas em memória. Se o backend reiniciar, reative os alertas no painel. O workflow `.github/workflows/keepalive.yml` faz um ping no `/health` a cada 5 minutos para manter o Fly aquecido e renovar a presença do bot.
 
 ### Mobile
 
@@ -296,7 +296,7 @@ A aba **🛡️ Ferramentas para Sala** substituiu o antigo módulo de música. 
 - **Anti-flood:** no máximo uma resposta a cada **5 s por pessoa** (`GUARDIAN_COOLDOWN_MS`), uma fila global com intervalo mínimo de **1500 ms** entre mensagens (`BOT_SEND_INTERVAL_MS`) e um intervalo global de **4,5 s** entre chamadas ao Gemini para não estourar a cota free.
 - Mantém a presença com o keepalive de 45 s do IMQ e **reentra automaticamente** se cair (com backoff), enquanto a assinatura da sala estiver ativa.
 - Persiste a sala ativa no SQLite (`guardiao_estado`) e **retoma sozinho após restart/deploy** do backend, desde que a assinatura continue válida.
-- **Sala fixa (auto-join):** com `GUARDIAN_AUTO_ROOM` definido (padrão `391509865-1`, My Room da conta `tropinha1`), o bot entra sozinho nessa sala no boot e volta com backoff se o login/join falhar. Use vazio para desativar.
+- **Sala fixa (auto-join):** com `GUARDIAN_AUTO_ROOM` definido (padrão `394019688-1`, My Room da conta `tropinha2`), o bot entra sozinho nessa sala no boot e volta com backoff se o login/join falhar. Use vazio para desativar.
 - **Assinatura/VIP:** a ativação cria ou renova um registro em SQLite (`backend/data/radar.db`, tabela `assinaturas_guardiao`) por `GUARDIAN_TRIAL_HOURS` (padrão 720 h). Um watchdog verifica a cada 60 s; se a assinatura expirar, o bot sai da sala.
 
 **Busca na internet (Tavily):** crie uma conta gratuita em https://tavily.com, copie a API key em **Dashboard → API Keys** e defina `TAVILY_API_KEY` no `backend/.env` e no Render (serviço **imvu-site-backend** → Environment). Sem a chave, o bot conversa normalmente mas avisa que não conseguiu pesquisar. O free tier da Tavily inclui 1.000 buscas/mês; o engine faz cache de 5 min por query.
@@ -319,9 +319,9 @@ A aba **🛡️ Ferramentas para Sala** substituiu o antigo módulo de música. 
 | `GET` | `/api/bot/status?roomId=391509865-1` | status com escopo da sala; sem `roomId` não expõe sala/contadores |
 | `POST` | `/api/bot/join` | body `{ "roomId": "391509865-1", "modo": "guardiao" }`; loga e entra na sala |
 | `POST` | `/api/bot/leave` | sai da sala e faz logout do bot |
-| `GET` / `POST` | `/api/bot/keepalive` | renova a presença no chat e serve de ping para o Render |
+| `GET` / `POST` | `/api/bot/keepalive` | renova a presença no chat e serve de ping para o Fly |
 
-**Keepalive no Render:** o plano free dorme sem tráfego. Configure um cron externo (cron-job.org, UptimeRobot ou GitHub Actions) para chamar `GET /api/bot/keepalive` a cada 5–10 minutos. O endpoint também renova a presença do bot. O keepalive interno do IMQ (45 s) mantém a conexão viva enquanto o processo estiver acordado.
+**Keepalive no Fly:** o `fly.toml` já mantém a máquina ligada 24h. O workflow do GitHub Actions chama `GET /api/bot/keepalive` a cada 5 minutos; um cron externo também funciona. O endpoint também renova a presença do bot. O keepalive interno do IMQ (45 s) mantém a conexão viva enquanto o processo estiver acordado.
 
 **Limitações:** o bot precisa de permissão para entrar na sala e o IMVU pode recusar contas Guest novas. Não há áudio, fila de músicas nem comandos `!play`/`!skip`/`!stop` neste módulo.
 
@@ -366,7 +366,7 @@ A aba **🛡️ Ferramentas para Sala** tem duas seções separadas: **Ativar Gu
 3. O alerta é enviado só para o chat da sala do dono; não vai para outras salas nem para o painel de outro `dono_id`.
 4. Na ativação, o bot já manda a localização atual do alvo; depois, a cada mudança de sala, manda o relatório atualizado + fofoca no chat do dono.
 
-> No Render free o disco é efêmero: a tabela e o estado do Guardião resetam em deploy/restart. Quando o banco persiste, os watches são restaurados no boot a partir da tabela.
+> No Fly o volume `/data` persiste entre deploys/restarts; os watches e alvos são restaurados no boot a partir do SQLite.
 
 ---
 
@@ -402,37 +402,53 @@ Quando o navegador fecha a aba, o servidor remove o watcher, dá unsubscribe nas
 
 ## Deploy gratuito
 
-### Backend no Render
+### Backend no Fly.io (deploy atual)
 
-1. Suba o projeto para um repositório no GitHub.
-2. No Render: **New → Blueprint** e selecione o repositório. O `render.yaml` da raiz cria o serviço.
-   - Se preferir manual: **New → Web Service**, root directory `backend`, build `npm install`, start `npm start`.
-3. Preencha as variáveis secretas quando o Render pedir:
-   - `IMVU_USER`
-   - `IMVU_PASS`
-4. Confirme `CORS_ORIGIN=*` (ou a URL do frontend).
-5. Após o deploy, teste:
+1. Instale o `flyctl` e rode `fly auth login`.
+2. Na pasta `backend`, crie o app (uma vez):
 
-```
-https://SEU-SERVICO.onrender.com/health
+```powershell
+fly apps create imvu-radar-tropinha2
+fly volumes create imvu_data --region gru --size 1 --count 1 -a imvu-radar-tropinha2
 ```
 
-6. Copie a URL do serviço. Você vai usá-la no frontend.
+3. Configure os secrets (nunca vão para o Git):
 
-> O plano free do Render dorme após alguns minutos sem tráfego. A primeira conexão depois do sono demora ~20–40s; o frontend reconecta sozinho e reenvia o `watch`.
+```powershell
+fly secrets import -a imvu-radar-tropinha2
+```
+
+Passe `IMVU_USER`, `IMVU_PASS`, `BOT_PASSWORD`, `GEMINI_API_KEY`, `TAVILY_API_KEY`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` e, se usar, `TELEGRAM_TOKEN`/`ADMIN_CID`.
+
+4. Deploy:
+
+```powershell
+cd backend
+fly deploy --remote-only --ha=false
+```
+
+5. Teste:
+
+```text
+https://imvu-radar-tropinha2.fly.dev/health
+```
+
+O `fly.toml` mantém `min_machines_running = 1` e `auto_stop_machines = false` para o bot ficar 24h. O volume `imvu_data` guarda o SQLite em `/data/radar.db`.
+
+> O Render antigo foi removido. Se precisar de fallback, o `render.yaml` continua no repositório, mas o deploy oficial agora é o Fly.
 
 ### Frontend no GitHub Pages (deploy atual)
 
 O workflow `.github/workflows/pages.yml` publica `frontend/` em **https://ronilsondesouza045-beep.github.io/imvu-site/** a cada push na `main` que altere o frontend. Não precisa de CLI nem build local.
 
-O `frontend/config.js` aponta para o backend no Render; o CORS `*` permite o site em qualquer host.
+O `frontend/config.js` aponta para o backend no Fly.io; o CORS `*` permite o site em qualquer host.
 
 ### Frontend na Vercel (alternativa)
 
 1. Edite `frontend/config.js`:
 
 ```js
-window.RADAR_BACKEND = "https://SEU-SERVICO.onrender.com";
+window.RADAR_BACKEND = "https://imvu-radar-tropinha2.fly.dev";
 ```
 
 2. Na Vercel: **Add New → Project**, importe o repositório.
@@ -440,18 +456,18 @@ window.RADAR_BACKEND = "https://SEU-SERVICO.onrender.com";
 4. Framework Preset: **Other**. Build Command: vazio. Output Directory: `.`.
 5. Deploy. O `vercel.json` já define os headers básicos.
 
-Abra a URL da Vercel. O app conecta em `wss://SEU-SERVICO.onrender.com`.
+Abra a URL da Vercel. O app conecta em `wss://imvu-radar-tropinha2.fly.dev`.
 
 ### Frontend na Netlify (alternativa — conta atual sem créditos)
 
-1. Edite `frontend/config.js` com a URL do Render.
+1. Edite `frontend/config.js` com a URL do Fly.
 2. Netlify: **Add new site → Import an existing project**.
 3. Base directory: `frontend`. Publish directory: `.`. Build command: vazio.
 4. Deploy. O `netlify.toml` já está pronto. A conta atual está bloqueada por créditos; use o GitHub Pages.
 
 ### Cloudflare Workers?
 
-O backend usa `ws` com uma conexão de longa duração para o IMQ e processos em memória para os watchers. Workers não rodam esse modelo diretamente; para Cloudflare seria necessário reescrever com **Durable Objects** e a API WebSocket do runtime. Para o caminho gratuito e sem reescrita, use **Render** (ou Railway/Fly.io).
+O backend usa `ws` com uma conexão de longa duração para o IMQ e processos em memória para os watchers. Workers não rodam esse modelo diretamente; para Cloudflare seria necessário reescrever com **Durable Objects** e a API WebSocket do runtime. Para o caminho gratuito e sem reescrita, use **Fly.io**.
 
 ### Deploy em um único serviço (opcional)
 

@@ -1,0 +1,45 @@
+app = "imvu-radar-tropinha2"
+primary_region = "gru"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  PORT = "8080"
+  NODE_ENV = "production"
+  CORS_ORIGIN = "*"
+  PUBLIC_SITE_URL = "https://ronilsondesouza045-beep.github.io/imvu-site"
+  SITE_URL = "https://ronilsondesouza045-beep.github.io/imvu-site"
+  MAX_WATCHERS = "20"
+  TARGET_ROOM_SCAN = "800"
+  OWN_ROOM_SCAN = "120"
+  BOT_SEND_INTERVAL_MS = "1500"
+  BOT_USERNAME = "tropinha2"
+  BOT_EMAIL = "tropinha2"
+  BOT_ALLOW_SAME_ACCOUNT = "0"
+  GUARDIAN_AUTO_ROOM = "394019688-1"
+  GUARDIAN_TRIAL_HOURS = "720"
+  GUARDIAN_COOLDOWN_MS = "5000"
+  GEMINI_MODEL = "gemini-flash-lite-latest"
+  GUARDIAN_DB = "/data/radar.db"
+  LOOK_HISTORY_DB = "/data/radar.db"
+  DETECTIVE_DB = "/data/radar.db"
+  ROOM_INDEX_DB = "/data/radar.db"
+  GUARDIAN_COMMANDS_DB = "/data/radar.db"
+  MAX_TELEGRAM_ALVOS = "30"
+  MAX_TELEGRAM_ALVOS_POR_CHAT = "3"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = false
+  auto_start_machines = true
+  min_machines_running = 1
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
+
+[[mounts]]
+  source = "imvu_data"
+  destination = "/data"
