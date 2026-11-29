@@ -220,12 +220,34 @@ function pickCatvuRoom(found) {
   return rooms.find((room) => room?.isPrivate) || rooms[0];
 }
 
-async function resolveProfile(rawNick) {
+async function resolveProfile(rawNick, { catvuFallback = false } = {}) {
   const nick = safeNick(rawNick);
   if (!nick) return null;
+
   const logged = await tracker.ensureLogin().catch(() => false);
-  if (!logged) return null;
-  return tracker.api.resolve(nick).catch(() => null);
+  if (logged) {
+    const profile = await tracker.api.resolve(nick).catch(() => null);
+    if (profile?.cid || !catvuFallback) return profile;
+  }
+
+  // IMVU pode responder 429/503; o Catvu continua servindo o cid pelo nick.
+  if (catvuFallback) {
+    const found = await findRooms(nick, {
+      timeout: 12_000,
+      force: true,
+    }).catch(() => null);
+    const cid = String(found?.cid || found?.profile?.cid || "");
+    if (/^\d+$/.test(cid)) {
+      const username = clean(found?.profile?.username) || nick;
+      return {
+        cid,
+        username,
+        displayName: clean(found?.profile?.displayName) || username,
+      };
+    }
+  }
+
+  return null;
 }
 
 /**
@@ -491,7 +513,7 @@ async function cmdVigiar(roomId, args) {
   const nick = safeNick(String(args || "").split(/\s+/)[0]);
   if (!nick) return "⚠️ Uso: !vigiar [nick]";
 
-  const profile = await resolveProfile(nick);
+  const profile = await resolveProfile(nick, { catvuFallback: true });
   if (!profile?.cid) return `❌ Nick "${nick}" não encontrado no IMVU.`;
 
   const alvoNick = clean(profile.username || nick);
