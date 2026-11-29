@@ -114,3 +114,65 @@ test("buscarPorGrafoSocial retorna null sem amigos", async () => {
 
   assert.equal(result, null);
 });
+
+test("buscarPorGrafoSocial cai na My Room do amigo sem current_room", async () => {
+  const api = {
+    getJson: async () =>
+      friendsEnvelope("321", [
+        { cid: "44", username: "amigo44", online: true },
+      ]),
+    presence: async () => false,
+    currentRoom: async () => "",
+    roster: async (rid) =>
+      rid === "44-1"
+        ? [
+            { cid: "321", username: "alvo", displayName: "Alvo" },
+            { cid: "44", username: "amigo44", displayName: "Amigo 44" },
+          ]
+        : [],
+    roomInfo: async (rid) => ({
+      roomId: rid,
+      name: "My Room",
+      privacy: "private",
+      owner: "amigo44",
+      occupancy: 2,
+    }),
+    usernameOf: async () => "amigo44",
+  };
+
+  const result = await buscarPorGrafoSocial("321", {
+    api,
+    log: { info: () => {}, warn: () => {} },
+    deadlineMs: 3000,
+  });
+
+  assert.ok(result);
+  assert.equal(result.room.roomId, "44-1");
+  assert.equal(result.room.source, "social_graph");
+  assert.equal(result.viaFriend.viaMyRoom, true);
+});
+
+test("buscarPorGrafoSocial retorna null em 403 da lista de amigos", async () => {
+  const logs = [];
+  const api = {
+    lastStatus: 403,
+    getJson: async () => null,
+    presence: async () => false,
+    currentRoom: async () => "",
+    roster: async () => [],
+    roomInfo: async () => null,
+    usernameOf: async () => "",
+  };
+
+  const result = await buscarPorGrafoSocial("890", {
+    api,
+    log: {
+      info: () => {},
+      warn: (message) => logs.push(message),
+    },
+    deadlineMs: 3000,
+  });
+
+  assert.equal(result, null);
+  assert.ok(logs.includes("Lista de amigos bloqueada por privacidade"));
+});

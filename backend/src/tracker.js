@@ -37,7 +37,7 @@ const TARGET_FRIENDS_CONCURRENCY = envInt("TARGET_FRIENDS_CONCURRENCY", 4);
 const TARGET_FRIENDS_RETRY_MS = envInt("TARGET_FRIENDS_RETRY_MS", 60_000);
 // Plano C: grafo social dos amigos online. Deadline rigido de 8s para o
 // frontend nunca ficar preso na tela de carregamento.
-const SOCIAL_GRAPH_TIMEOUT_MS = envInt("SOCIAL_GRAPH_TIMEOUT_MS", 8_000);
+const SOCIAL_GRAPH_TIMEOUT_MS = envInt("SOCIAL_GRAPH_TIMEOUT_MS", 15_000);
 const SOCIAL_GRAPH_DEADLINE_MS = Math.max(
   1_000,
   SOCIAL_GRAPH_TIMEOUT_MS - 250
@@ -822,7 +822,7 @@ export class RadarTracker {
     this.emitStatus(
       track,
       "loading",
-      "Cruzando grafo social dos amigos online..."
+      "Vasculhando a rede de amigos (isso pode levar alguns segundos)..."
     );
     if (await this.searchSocialGraph(track, gen)) {
       this.scheduleBackgroundDiscovery(track, gen);
@@ -830,8 +830,7 @@ export class RadarTracker {
     }
     if (!active()) return;
 
-    const publicMiss =
-      "Localização oculta. Vasculhamos os amigos online, mas não encontramos. Armadilha IMQ ativada.";
+    const publicMiss = "Localização oculta. Armadilha IMQ ativada.";
     this.emitStatus(track, "loading", publicMiss);
     this.markLocationHidden(track, "grafo social sem sala", publicMiss);
   }
@@ -1111,19 +1110,29 @@ export class RadarTracker {
     if (track.socialGraphPromise) return track.socialGraphPromise;
 
     track.socialGraphPromise = (async () => {
+      let timer = null;
+      const timeout = new Promise((resolve) => {
+        timer = setTimeout(() => resolve(null), SOCIAL_GRAPH_TIMEOUT_MS);
+        timer.unref?.();
+      });
+
       const result = await Promise.race([
         buscarPorGrafoSocial(track.cid, {
           api: this.api,
           log: this.log,
           deadlineMs: SOCIAL_GRAPH_DEADLINE_MS,
         }),
-        sleep(SOCIAL_GRAPH_TIMEOUT_MS).then(() => null),
-      ]).catch((error) => {
-        this.log.warn(
-          `[social-graph] ${track.nick} abortado: ${error?.message || error}`
-        );
-        return null;
-      });
+        timeout,
+      ])
+        .catch((error) => {
+          this.log.warn(
+            `[social-graph] ${track.nick} abortado: ${error?.message || error}`
+          );
+          return null;
+        })
+        .finally(() => {
+          if (timer) clearTimeout(timer);
+        });
 
       if (!this.isActive(track, gen) || !result?.room?.roomId) return false;
       if (track.rooms.size) return true;

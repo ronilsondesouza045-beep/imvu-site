@@ -13,10 +13,11 @@ import { fetchRoomSnapshot } from "./catvu.js";
  */
 
 const FRIENDS_CACHE_TTL_MS = 10 * 60_000;
-const MAX_ONLINE_FRIENDS = 20;
-const MAX_FRIEND_CANDIDATES = 80;
-const MAX_CONCURRENCY = 3;
-const DEFAULT_DEADLINE_MS = 8_000;
+// Tier 4 agressivo: ate 50 amigos, 5 requisicoes simultaneas, 15s.
+const MAX_ONLINE_FRIENDS = 50;
+const MAX_FRIEND_CANDIDATES = 50;
+const MAX_CONCURRENCY = 5;
+const DEFAULT_DEADLINE_MS = 15_000;
 const ROOM_INFO_RACE_MS = 1_500;
 
 const friendsCache = new Map();
@@ -76,28 +77,33 @@ function parseFriendsEnvelope(env, alvoCid) {
   return [...map.values()];
 }
 
-async function carregarAmigos(api, cidAlvo) {
+async function carregarAmigos(api, cidAlvo, log = console) {
   const cached = friendsCache.get(cidAlvo);
   if (cached && Date.now() - cached.at < FRIENDS_CACHE_TTL_MS) {
     return cached.friends;
   }
 
-  let friends = [];
   const env = await api
-    .getJson(`/user/user-${cidAlvo}/friends?limit=200`)
+    .getJson(`/user/user-${cidAlvo}/friends?limit=200`, {
+      timeout: 10_000,
+    })
     .catch(() => null);
-  friends = parseFriendsEnvelope(env, cidAlvo);
 
+  if (!env) {
+    if (Number(api.lastStatus) === 403) {
+      log.warn?.("Lista de amigos bloqueada por privacidade");
+    } else {
+      log.warn?.("Lista de amigos indisponivel; grafo social desativado");
+    }
+    friendsCache.set(cidAlvo, { at: Date.now(), friends: [] });
+    return [];
+  }
+
+  const friends = parseFriendsEnvelope(env, cidAlvo);
   if (!friends.length) {
-    const cids = await api
-      .friendCidsOf(cidAlvo, { limit: 200, ttl: FRIENDS_CACHE_TTL_MS })
-      .catch(() => new Set());
-    friends = [...cids].map((cid) => ({
-      cid,
-      username: "",
-      displayName: "",
-      online: undefined,
-    }));
+    log.warn?.("Lista de amigos vazia ou privada; grafo social desativado");
+    friendsCache.set(cidAlvo, { at: Date.now(), friends: [] });
+    return [];
   }
 
   friendsCache.set(cidAlvo, { at: Date.now(), friends });
@@ -152,10 +158,17 @@ export async function buscarPorGrafoSocial(
   const deadline = Date.now() + budget;
 
   try {
-    const friends = await carregarAmigos(api, alvo);
+    const friends = await carregarAmigos(api, alvo, log);
     if (!friends.length) return null;
 
-    const candidates = friends.slice(0, MAX_FRIEND_CANDIDATES);
+    // Prioriza quem o IMVU ja marcou como online; depois completa com os
+    // demais ate o limite de candidatos.
+    const candidates = [...friends]
+      .sort(
+        (a, b) =>
+          Number(b.online === true) - Number(a.online === true)
+      )
+      .slice(0, MAX_FRIEND_CANDIDATES);
     let index = 0;
     let onlineCount = 0;
     let found = null;
@@ -177,7 +190,17 @@ export async function buscarPorGrafoSocial(
         if (!online || found || Date.now() >= deadline) continue;
         onlineCount += 1;
 
-        const rid = await api.currentRoom(friend.cid, 0).catch(() => "");
+        let rid = await api.currentRoom(friend.cid, 0).catch(() => "");
+        let viaMyRoom = false;
+        if (!rid) {
+          // Pulo do gato: current_room escondido. Tenta a My Room padrao
+          // do amigo (<cid>-1), onde o alvo costuma estar.
+          rid = `${friend.cid}-1`;
+          viaMyRoom = true;
+          log.info?.(
+            `[social-graph] ${friend.username || friend.cid} sem current_room; tentando My Room ${rid}`
+          );
+        }
         if (!rid || found || Date.now() >= deadline) continue;
         if (rid === `${alvo}-1` || seenRooms.has(rid)) continue;
         seenRooms.add(rid);
@@ -230,6 +253,7 @@ export async function buscarPorGrafoSocial(
           viaFriend: {
             cid: friend.cid,
             username: friend.username || friend.displayName || "",
+            viaMyRoom,
           },
         };
         return;

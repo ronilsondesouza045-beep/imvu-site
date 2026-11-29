@@ -171,7 +171,7 @@ TAVILY_API_KEY=sua_chave_tavily
 | `ROOM_REFRESH_MS` | leitura de `relations.current_room` para detectar troca de sala (padrão 5000) |
 | `ROSTER_REFRESH_MS` | atualização periódica de metadados/roster da sala atual (padrão 15000) |
 | `FRIENDS_HINT_MS` | consulta da lista de salas dos amigos, fonte para sala de terceiro (padrão 5000) |
-| `SOCIAL_GRAPH_TIMEOUT_MS` | hard timeout do Plano C (grafo social) antes da armadilha IMQ (padrão 8000) |
+| `SOCIAL_GRAPH_TIMEOUT_MS` | hard timeout do Plano C (grafo social) antes da armadilha IMQ (padrão 15000) |
 | `PRESENCE_TRUST_MS` | janela em que um evento de sala do IMQ vence uma relation presa na My Room (padrão 600000) |
 
 A conta em `IMVU_USER` precisa existir e conseguir logar na API. Use uma conta dedicada; nunca coloque as credenciais no frontend. A conta do bot (`BOT_*`) deve ser, de preferência, **outra** conta, com permissão para entrar na sala onde o Guardião vai atuar. Para reutilizar a conta do rastreador, veja `BOT_ALLOW_SAME_ACCOUNT` na seção do Guardião de Sala.
