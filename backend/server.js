@@ -19,12 +19,24 @@ import { SITE_URL } from "./src/site.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 8080;
 const MAX_WATCHERS = Math.max(1, Number(process.env.MAX_WATCHERS) || 20);
+// Sala fixa do Guardiao: o bot entra sozinho e volta se cair.
+// 391509865-1 = My Room da conta tropinha1 (Guest_tropinha1).
+const AUTO_ROOM_ID = String(
+  process.env.GUARDIAN_AUTO_ROOM || "391509865-1"
+).trim();
+const AUTO_ROOM_BASE_MS = 60_000;
+const AUTO_ROOM_CHECK_MS = 5 * 60_000;
+const AUTO_ROOM_MAX_MS = 10 * 60_000;
 const VERSION = "1.0.0";
 const log = {
   info: (...args) => console.log(new Date().toISOString(), "[info]", ...args),
   warn: (...args) => console.warn(new Date().toISOString(), "[warn]", ...args),
   error: (...args) => console.error(new Date().toISOString(), "[error]", ...args),
 };
+
+let autoRoomTimer = null;
+let autoRoomRetryMs = AUTO_ROOM_BASE_MS;
+let shuttingDown = false;
 
 const tracker = new RadarTracker({
   username: process.env.IMVU_USER,
@@ -748,8 +760,50 @@ const heartbeat = setInterval(() => {
   }
 }, 30_000);
 
+/**
+ * Mantem o Guardiao na sala fixa. Se o login/join falhar (ex.: IMVU 429),
+ * tenta de novo com backoff e nunca derruba o resto do backend.
+ */
+async function autoRoomTick() {
+  autoRoomTimer = null;
+  if (shuttingDown || !/^\d+-\d+$/.test(AUTO_ROOM_ID)) return;
+
+  const state = guardianBot.rooms?.get?.(AUTO_ROOM_ID);
+  let delay = AUTO_ROOM_CHECK_MS;
+
+  if (state?.armed || guardianBot.isConnected(AUTO_ROOM_ID)) {
+    autoRoomRetryMs = AUTO_ROOM_BASE_MS;
+  } else {
+    try {
+      await guardianBot.join(AUTO_ROOM_ID, { modo: "guardiao" });
+      autoRoomRetryMs = AUTO_ROOM_BASE_MS;
+      log.info(`[guardian] auto-join: bot na sala fixa ${AUTO_ROOM_ID}`);
+    } catch (error) {
+      delay = autoRoomRetryMs;
+      autoRoomRetryMs = Math.min(autoRoomRetryMs * 2, AUTO_ROOM_MAX_MS);
+      log.warn(
+        `[guardian] auto-join ${AUTO_ROOM_ID} falhou: ${
+          error?.message || error
+        } (proxima tentativa em ${Math.round(delay / 1000)}s)`
+      );
+    }
+  }
+
+  if (!shuttingDown) {
+    autoRoomTimer = setTimeout(() => {
+      void autoRoomTick();
+    }, delay);
+    autoRoomTimer.unref?.();
+  }
+}
+
 function shutdown(signal) {
   log.info(`[server] ${signal} recebido, encerrando...`);
+  shuttingDown = true;
+  if (autoRoomTimer) {
+    clearTimeout(autoRoomTimer);
+    autoRoomTimer = null;
+  }
   clearInterval(heartbeat);
   try {
     wss.close();
@@ -779,9 +833,14 @@ server.listen(PORT, () => {
   log.info(`[server] IMVU Radar backend v${VERSION} em http://localhost:${PORT}`);
   log.info(`[server] WebSocket no mesmo host/porta · max watchers ${MAX_WATCHERS}`);
   log.info(`[server] Telegram bot: ${telegram.enabled ? "ativo" : "desligado (sem token)"}`);
-  guardianBot.resume().catch((error) => {
-    log.warn(`[guardian] resume falhou: ${error?.message || error}`);
-  });
+  guardianBot
+    .resume()
+    .catch((error) => {
+      log.warn(`[guardian] resume falhou: ${error?.message || error}`);
+    })
+    .finally(() => {
+      void autoRoomTick();
+    });
 });
 
 // Modo Cinema 3D: hotfix de overlay (deploy 2026-11-27).

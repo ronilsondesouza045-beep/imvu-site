@@ -37,6 +37,8 @@
         value: "1500"
       - key: GUARDIAN_TRIAL_HOURS
         value: "720"
+      - key: GUARDIAN_AUTO_ROOM
+        value: "391509865-1"
       - key: GUARDIAN_COOLDOWN_MS
         value: "5000"
       - key: GEMINI_API_KEY

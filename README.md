@@ -296,6 +296,7 @@ A aba **🛡️ Ferramentas para Sala** substituiu o antigo módulo de música. 
 - **Anti-flood:** no máximo uma resposta a cada **5 s por pessoa** (`GUARDIAN_COOLDOWN_MS`), uma fila global com intervalo mínimo de **1500 ms** entre mensagens (`BOT_SEND_INTERVAL_MS`) e um intervalo global de **4,5 s** entre chamadas ao Gemini para não estourar a cota free.
 - Mantém a presença com o keepalive de 45 s do IMQ e **reentra automaticamente** se cair (com backoff), enquanto a assinatura da sala estiver ativa.
 - Persiste a sala ativa no SQLite (`guardiao_estado`) e **retoma sozinho após restart/deploy** do backend, desde que a assinatura continue válida.
+- **Sala fixa (auto-join):** com `GUARDIAN_AUTO_ROOM` definido (padrão `391509865-1`, My Room da conta `tropinha1`), o bot entra sozinho nessa sala no boot e volta com backoff se o login/join falhar. Use vazio para desativar.
 - **Assinatura/VIP:** a ativação cria ou renova um registro em SQLite (`backend/data/radar.db`, tabela `assinaturas_guardiao`) por `GUARDIAN_TRIAL_HOURS` (padrão 720 h). Um watchdog verifica a cada 60 s; se a assinatura expirar, o bot sai da sala.
 
 **Busca na internet (Tavily):** crie uma conta gratuita em https://tavily.com, copie a API key em **Dashboard → API Keys** e defina `TAVILY_API_KEY` no `backend/.env` e no Render (serviço **imvu-site-backend** → Environment). Sem a chave, o bot conversa normalmente mas avisa que não conseguiu pesquisar. O free tier da Tavily inclui 1.000 buscas/mês; o engine faz cache de 5 min por query.
