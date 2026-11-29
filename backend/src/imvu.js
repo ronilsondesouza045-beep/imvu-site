@@ -1627,7 +1627,7 @@ export class ImvuApi {
   async allPublicRooms({
     pageSize = 100,
     concurrency = 10,
-    ttl = 10_000,
+    ttl = 120_000,
     maxRooms = 5_000,
   } = {}) {
     if (!this.cid) return [];

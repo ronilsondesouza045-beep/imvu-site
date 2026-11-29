@@ -12,6 +12,7 @@ import { guardianBot } from "./src/guardianBot.js";
 import { initDetective } from "./src/detective.js";
 import { initTelegramBot } from "./src/telegramBot.js";
 import { CinemaService } from "./src/cinema.js";
+import { startRoomIndexWorker } from "./src/roomIndex.js";
 import { SITE_URL } from "./src/site.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -52,6 +53,10 @@ tracker.onRoomLeave = (track, roomId, reason) => {
 // Modo Cinema: observa o chat classico sem entrar na sala (bot invisivel).
 const cinema = new CinemaService({ tracker, log });
 
+// Indice de salas publicas: roda em background a cada 3 min e deixa a
+// busca por nick em um SELECT no SQLite.
+const roomIndex = startRoomIndexWorker({ tracker, log });
+
 const app = express();
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
@@ -85,6 +90,7 @@ app.get("/health", (_req, res) => {
     telegram: telegram.stats(),
     cinema: cinema.stats(),
     detective: detective.stats(),
+    roomIndex: roomIndex.stats(),
     now: Date.now(),
   });
 });
@@ -744,6 +750,7 @@ function shutdown(signal) {
     /* ignora */
   }
   detective.stop();
+  roomIndex.stop();
   tracker.destroy();
   cinema.shutdown();
   telegram.stop();

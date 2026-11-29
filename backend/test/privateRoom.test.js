@@ -210,7 +210,7 @@ test("varredura completa acha o alvo na sala publica e para no hit", async () =>
   tracker.destroy();
 });
 
-test("allPublicRooms pagina e cacheia a lista por 10s", async () => {
+test("allPublicRooms pagina a lista completa e cacheia por 2min", async () => {
   const api = new ImvuApi({ username: "bot", password: "secret", log: silentLog });
   api.cid = "391509865";
   let calls = 0;

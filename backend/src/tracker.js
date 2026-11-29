@@ -16,6 +16,7 @@ import {
 } from "./catvu.js";
 import { sendPush, pushAvailable } from "./push.js";
 import { SITE_URL } from "./site.js";
+import { lookupRoomIndex } from "./roomIndex.js";
 
 const envInt = (name, fallback) => {
   const value = Number(process.env[name]);
@@ -34,7 +35,7 @@ const TARGET_FRIENDS_DEADLINE_MS = envInt("TARGET_FRIENDS_DEADLINE_MS", 15_000);
 const TARGET_FRIENDS_CONCURRENCY = envInt("TARGET_FRIENDS_CONCURRENCY", 4);
 const TARGET_FRIENDS_RETRY_MS = envInt("TARGET_FRIENDS_RETRY_MS", 60_000);
 // Tier 4: lista completa de publicas, 10 rosters simultaneos, 15s.
-const FULL_PUBLIC_CONCURRENCY = envInt("FULL_PUBLIC_CONCURRENCY", 10);
+const FULL_PUBLIC_CONCURRENCY = envInt("FULL_PUBLIC_CONCURRENCY", 15);
 const FULL_PUBLIC_TIMEOUT_MS = envInt("FULL_PUBLIC_TIMEOUT_MS", 15_000);
 const TARGET_ROOM_SCAN = envInt("TARGET_ROOM_SCAN", 800);
 const PROBE_INTERVAL_MS = envInt("PROBE_INTERVAL_MS", 120_000);
@@ -697,6 +698,27 @@ export class RadarTracker {
   async initialSync(track, gen) {
     const active = () => this.isActive(track, gen);
 
+    // Indice em background: um SELECT no SQLite resolve o nick antes de
+    // gastar a varredura completa. O roster confirma que ele ainda esta la.
+    const indexed = lookupRoomIndex(track.nick);
+    if (indexed?.roomId) {
+      const people = await this.api.roster(indexed.roomId, 0).catch(() => []);
+      if (!active()) return;
+      if (people.some((person) => person.cid === track.cid)) {
+        await this.setRoom(track, indexed.roomId, {
+          seed: people,
+          via: "room_index",
+          hint: { roomId: indexed.roomId, privacy: "public", isPrivate: false },
+          gen,
+        });
+        this.scheduleBackgroundDiscovery(track, gen);
+        return;
+      }
+      this.log.info(
+        `[room-index] ${track.nick}: indice ${indexed.roomId} desatualizado; seguindo busca`
+      );
+    }
+
     // 0) FAST-PATH: o IMQ ja foi assinado no watch (chat-<cid>-* +
     // presence-<cid>). Damos uma janela curta para ele entregar a sala.
     track.imqWatchStartedAt = now();
@@ -777,7 +799,7 @@ export class RadarTracker {
     }
     if (!active()) return;
 
-    // Tier 4: lista completa de públicas, 10 rosters simultâneos e 15s.
+    // Tier 4: lista completa de públicas, 15 rosters simultâneos e 15s.
     this.emitStatus(track, "loading", "Varrendo todas as salas públicas...");
     if (await this.scanAllPublicRooms(track, gen)) {
       this.scheduleBackgroundDiscovery(track, gen);
@@ -1057,9 +1079,9 @@ export class RadarTracker {
 
   /**
    * Tier 4: varredura da lista COMPLETA de salas publicas.
-   * Paginação de 100 em 100 no explore/rooms, 10 rosters simultâneos, e
-   * timeout de 15s. A lista é invertida porque o explore vem ordenado por
-   * ocupação: salas pequenas/eventos recentes ficam no fim.
+   * Paginação de 100 em 100 no explore/rooms, 15 rosters simultâneos e
+   * timeout de 15s. Salas com occupancy < 2 são ignoradas. A lista é
+   * invertida porque o explore vem ordenado por ocupação.
    */
   async scanAllPublicRooms(track, gen = track.gen) {
     if (!this.isActive(track, gen) || track.rooms.size || track.locationHidden) return false;
@@ -1067,9 +1089,10 @@ export class RadarTracker {
 
     track.allPublicPromise = (async () => {
       const deadline = now() + FULL_PUBLIC_TIMEOUT_MS;
-      const rooms = await this.api
-        .allPublicRooms({ pageSize: 100, concurrency: 10, ttl: 10_000 })
+      const allRooms = await this.api
+        .allPublicRooms({ pageSize: 100, concurrency: 10, ttl: 120_000 })
         .catch(() => []);
+      const rooms = allRooms.filter((room) => Number(room.occupancy) >= 2);
       if (!this.isActive(track, gen) || !rooms.length) return false;
 
       // Do fim para o começo: baixa ocupação/eventos recentes primeiro.
