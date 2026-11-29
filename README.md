@@ -479,6 +479,7 @@ O backend usa `ws` com uma conexão de longa duração para o IMQ e processos em
 | `Mixed Content` no navegador | frontend HTTPS tentando backend HTTP | use HTTPS/WSS no backend |
 | Avatar preto/vazio | portrait vazio no IMVU | o proxy já cai para o avatar completo; limpe o cache se precisar |
 | Primeira vigilância demora | sync inicial (catvu + listas + salas + probe) | é normal: 5–30s; o status mostra cada etapa |
+| Grafo social cai na armadilha | lista de amigos do alvo bloqueada por privacidade (403) ou vazia | o IMVU não expõe a lista; teste com um alvo que tenha amigos públicos ou seja amigo da conta do radar |
 
 ---
 
