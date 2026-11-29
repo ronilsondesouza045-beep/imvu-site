@@ -10,6 +10,7 @@ import { safeNick } from "./src/imvu.js";
 import { pushAvailable, pushPublicKey } from "./src/push.js";
 import { guardianBot } from "./src/guardianBot.js";
 import { initDetective } from "./src/detective.js";
+import { initGuardianCommands } from "./src/guardianCommands.js";
 import { initTelegramBot } from "./src/telegramBot.js";
 import { CinemaService } from "./src/cinema.js";
 import { startRoomIndexWorker } from "./src/roomIndex.js";
@@ -39,7 +40,12 @@ const telegram = initTelegramBot({ tracker, log });
 // sala do dono correspondente.
 const detective = initDetective({ tracker, guardianBot, log });
 
+// Comandos de chat (!vigiar, !localizar, !parar, !historico) + radar
+// automatico para perguntas sobre pessoas.
+const commands = initGuardianCommands({ tracker, guardianBot, detective, log });
+
 tracker.onRoomChange = (track, previousRoom) => {
+  commands.recordTrackedRoom(track);
   telegram.notifyRoomChange(track, previousRoom);
   void detective
     .notifyRoomChange(track, previousRoom)
@@ -90,6 +96,7 @@ app.get("/health", (_req, res) => {
     telegram: telegram.stats(),
     cinema: cinema.stats(),
     detective: detective.stats(),
+    commands: commands.stats(),
     roomIndex: roomIndex.stats(),
     now: Date.now(),
   });

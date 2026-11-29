@@ -94,6 +94,9 @@ class GuardianBot {
     this.rooms = new Map();
     this.joiningRooms = new Map();
     this.onParticipantEvent = null;
+    // Callbacks injetados pelo roteador de comandos (server.js).
+    this.onCommand = null;
+    this.onRadarQuery = null;
     this.watchdog = null;
     this.stopping = false;
     this.startWatchdog();
@@ -218,6 +221,15 @@ class GuardianBot {
       rejoinTimer: null,
       rejoinAttempts: 0,
       mode: "guardiao",
+      context: {
+        roomId: botRoom.id,
+        name: botRoom.name || botRoom.id,
+        owner: clean(botRoom.room?.ownerUsername),
+        privacy: String(botRoom.room?.privacy || ""),
+        occupants: new Map(),
+        count: 0,
+        updatedAt: 0,
+      },
     };
   }
 
@@ -411,6 +423,7 @@ class GuardianBot {
           self?.user?.username ||
           this.botDisplayName
       );
+      this.refreshRoomContext(id);
 
       setGuardianRoom(id);
       this.pushEvent(
@@ -626,6 +639,7 @@ class GuardianBot {
     state.rejoinAttempts = 0;
     state.lastError = "";
     state.joinedAt = Date.now();
+    this.refreshRoomContext(roomId);
     this.pushEvent(roomId, "rejoin", `🔄 Guardiao reconectou na sala ${state.roomName}`);
     this.clearRejoin(roomId);
     void this.anunciarOutfit(roomId).catch(() => {});
@@ -684,6 +698,7 @@ class GuardianBot {
     const userId = String(participant?.userId || "");
     if (!userId || userId === this.botCid()) return;
 
+    this.refreshRoomContext(roomId, { join: participant });
     this.emitParticipantEvent(roomId, "join", participant);
 
     const now = Date.now();
@@ -700,6 +715,11 @@ class GuardianBot {
         const current = this.rooms.get(roomId);
         if (!current?.armed) return;
         const name = clean(rawName).slice(0, 40) || `user-${userId}`;
+        if (current.context) {
+          current.context.occupants.set(userId, name);
+          current.context.count = current.context.occupants.size;
+          current.context.updatedAt = Date.now();
+        }
         current.welcomeCount += 1;
         current.lastWelcomeAt = Date.now();
         this.pushEvent(roomId, "welcome", `👋 ${name} entrou na sala`);
@@ -718,6 +738,7 @@ class GuardianBot {
     const participant =
       event?.participant ||
       this.bot?.rooms.get(roomId)?.participant?.(userId);
+    this.refreshRoomContext(roomId, { leave: participant || { userId } });
     this.emitParticipantEvent(
       roomId,
       "leave",
@@ -767,10 +788,32 @@ class GuardianBot {
     if (!message || message.whisper || message.action) return;
 
     const text = clean(message.text).slice(0, MAX_CHAT_TEXT);
-    if (!text || text.startsWith("!")) return;
+    if (!text) return;
 
     const userId = String(message.author?.id || message.userId || "");
     if (!userId || userId === this.botCid()) return;
+
+    // Comandos (!) são roteados aqui e nunca vão para o Gemini.
+    if (text.startsWith("!")) {
+      if (typeof this.onCommand !== "function") return;
+      try {
+        const resposta = await this.onCommand({
+          roomId,
+          text,
+          userId,
+          author: message.author || null,
+          participant: message.participant || null,
+        });
+        if (resposta) await this.sendToRoom(roomId, resposta);
+      } catch (error) {
+        state.lastError = `Comando falhou: ${error?.message || error}`;
+        console.warn(
+          `[guardian] comando falhou: ${error?.message || error}`
+        );
+      }
+      return;
+    }
+
     if (!this.isAddressed(text)) return;
 
     // Isola memória e cooldown por sala + usuário para não misturar conversas.
@@ -794,7 +837,27 @@ class GuardianBot {
     // seguidas da mesma pessoa não gerarem duas requisições concorrentes.
     registrarResposta(userKey);
 
-    const resposta = await gerarResposta(text, userKey);
+    // Contexto ao vivo da sala (quem está aqui, dono, total).
+    const contextoDaSala = this.roomContext(roomId);
+
+    // Pergunta sobre alguém? Aciona o radar nos bastidores. Se falhar,
+    // a conversa normal continua sem o contexto extra.
+    let contextoDoRadar = "";
+    if (typeof this.onRadarQuery === "function") {
+      contextoDoRadar = await this.onRadarQuery(text).catch((error) => {
+        console.warn(
+          `[guardian] radar automatico falhou: ${error?.message || error}`
+        );
+        return "";
+      });
+    }
+
+    const resposta = await gerarResposta(
+      text,
+      contextoDaSala,
+      contextoDoRadar,
+      userKey
+    );
     if (!resposta) return;
 
     const current = this.rooms.get(roomId);
@@ -870,6 +933,107 @@ class GuardianBot {
       if (profile.cid) list.push(profile);
     }
     return list;
+  }
+
+  /**
+   * Contexto da sala em memoria: nome/ID, dono, ocupantes e total.
+   * Sem `join`/`leave`, refaz a foto completa pelo observador IMQ.
+   * Com `join`/`leave`, aplica o delta do evento para nao perder a
+   * atualizacao caso o mapa de participantes ainda nao tenha assentado.
+   */
+  refreshRoomContext(roomId, { join = null, leave = null } = {}) {
+    const id = String(roomId || "");
+    const state = this.rooms.get(id);
+    if (!state) return null;
+
+    if (!state.context) {
+      state.context = {
+        roomId: id,
+        name: state.roomName || id,
+        owner: "",
+        privacy: "",
+        occupants: new Map(),
+        count: 0,
+        updatedAt: 0,
+      };
+    }
+
+    const context = state.context;
+    const botRoom = this.bot?.rooms.get(id);
+    if (botRoom && !botRoom.session.closed) {
+      const room = botRoom.room || {};
+      context.name =
+        clean(room.name) || botRoom.name || state.roomName || context.name || id;
+      context.owner = clean(room.ownerUsername) || context.owner || "";
+      context.privacy = String(room.privacy || context.privacy || "");
+      state.roomName = context.name;
+    } else if (state.roomName) {
+      context.name = state.roomName;
+    }
+
+    if (join || leave) {
+      const participant = join || leave;
+      const cid = String(participant?.userId || participant?.cid || "");
+      if (cid && cid !== this.botCid()) {
+        if (join) {
+          const user = participant?.user;
+          const name =
+            clean(user?.displayName || user?.username) || `user-${cid}`;
+          context.occupants.set(cid, name);
+        } else {
+          context.occupants.delete(cid);
+        }
+      }
+    } else {
+      const occupants = new Map();
+      for (const person of this.getRoomParticipants(id)) {
+        const cid = String(person?.cid || "");
+        if (!cid || cid === this.botCid()) continue;
+        const name =
+          clean(person.displayName || person.username) || `user-${cid}`;
+        occupants.set(cid, name);
+      }
+      context.occupants = occupants;
+    }
+
+    context.count = context.occupants.size;
+    context.updatedAt = Date.now();
+    return context;
+  }
+
+  /** Payload serializavel do contexto da sala para a IA. */
+  roomContext(roomId) {
+    const id = String(roomId || "");
+    const state = this.rooms.get(id);
+    if (!state) return null;
+
+    // A foto completa e refeita no join/rejoin e os deltas entram pelos
+    // eventos de participante. Aqui so atualiza metadados leves, para nao
+    // sobrescrever um join/leave que o mapa de participantes ainda nao viu.
+    if (!state.context || !state.context.updatedAt) {
+      this.refreshRoomContext(id);
+    }
+    const context = state.context;
+    if (!context) return null;
+
+    const botRoom = this.bot?.rooms.get(id);
+    if (botRoom && !botRoom.session.closed) {
+      const room = botRoom.room || {};
+      context.name =
+        clean(room.name) || botRoom.name || context.name || state.roomName || id;
+      context.owner = clean(room.ownerUsername) || context.owner || "";
+      context.privacy = String(room.privacy || context.privacy || "");
+    }
+
+    return {
+      roomId: id,
+      name: context.name || state.roomName || id,
+      owner: context.owner || "",
+      privacy: context.privacy || "",
+      occupants: [...context.occupants.values()],
+      count: context.occupants.size,
+      updatedAt: context.updatedAt || 0,
+    };
   }
 
   isConnected(roomId) {

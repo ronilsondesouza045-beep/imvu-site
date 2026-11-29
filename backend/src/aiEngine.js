@@ -101,9 +101,25 @@ function getClient() {
   return client;
 }
 
-function getModel(index) {
+function getModel(index, systemInstruction = SYSTEM_PROMPT) {
   const name = MODEL_CANDIDATES[index];
   if (!name) return null;
+
+  // Prompt base fica em cache. O prompt dinamico (sala + radar) muda a cada
+  // mensagem, então é criado na hora para não vazar memória.
+  if (systemInstruction !== SYSTEM_PROMPT) {
+    return getClient().getGenerativeModel({
+      model: name,
+      systemInstruction,
+      tools: TOOLS,
+      generationConfig: {
+        temperature: 0.9,
+        topP: 0.95,
+        maxOutputTokens: 250,
+      },
+    });
+  }
+
   if (!models.has(name)) {
     models.set(
       name,
@@ -163,6 +179,81 @@ function normalizar(value) {
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase();
+}
+
+function encurtar(value, max) {
+  return String(value ?? "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, max);
+}
+
+/**
+ * Monte o System Prompt do Guardião com o contexto ao vivo da sala e,
+ * quando houver, o resultado do radar sobre alguém fora dela.
+ */
+export function buildSystemPrompt(contextoDaSala = null, contextoDoRadar = "") {
+  const room =
+    contextoDaSala && typeof contextoDaSala === "object"
+      ? contextoDaSala
+      : null;
+  // Aceita também um contexto de sala já formatado em texto.
+  const roomText =
+    typeof contextoDaSala === "string"
+      ? encurtar(contextoDaSala, 1_400)
+      : "";
+
+  const roomName = encurtar(room?.name, 80) || "uma sala";
+  const owner = encurtar(room?.owner, 60) || "desconhecido";
+  const roomId = encurtar(room?.roomId, 32);
+  const occupants = Array.isArray(room?.occupants)
+    ? room.occupants
+        .map((name) => encurtar(name, 40))
+        .filter(Boolean)
+        .slice(0, 40)
+    : [];
+  const countValue = Number(room?.count);
+  const count = Number.isFinite(countValue)
+    ? Math.max(0, Math.trunc(countValue))
+    : occupants.length;
+
+  const privacyRaw = normalizar(room?.privacy);
+  const privacy =
+    privacyRaw === "private"
+      ? "privada"
+      : privacyRaw === "public"
+        ? "pública"
+        : "";
+
+  const radar = encurtar(contextoDoRadar, 1_400);
+
+  const contexto = room
+    ? [
+        `Contexto em tempo real: você é o Guardião da sala "${roomName}" do IMVU. O dono é ${owner}. Pessoas agora: ${
+          occupants.length ? occupants.join(", ") : "ninguém além de você"
+        }. Total: ${count}.`,
+        roomId ? `ID da sala: ${roomId}.` : "",
+        privacy ? `Tipo: sala ${privacy}.` : "",
+      ]
+        .filter(Boolean)
+        .join(" ")
+    : "";
+
+  const parts = [SYSTEM_PROMPT];
+  if (contexto) parts.push(contexto);
+  else if (roomText) parts.push(`Contexto da sala: ${roomText}`);
+
+  if (radar) {
+    parts.push(`Contexto do radar (pessoas fora da sala): ${radar}`);
+  }
+
+  if (contexto || roomText || radar) {
+    parts.push(
+      "Se o usuário perguntar 'quem tá aqui' ou sobre a sala, use o contexto da sala acima. Se perguntar sobre alguém que NÃO está na sala (ex: 'onde está o ir0ni?'), responda usando o contexto do radar enviado. Aja de forma natural, como se você soubesse de tudo. Nunca diga que recebeu um contexto do sistema nem cite IDs internos a menos que o usuário peça."
+    );
+  }
+
+  return parts.join("\n\n");
 }
 
 function respostaDataHora(textoUsuario) {
@@ -347,7 +438,22 @@ export async function pesquisarNaInternet(query) {
 
 // ---------------- resposta ----------------
 
-export async function gerarResposta(textoUsuario, userId = "anon") {
+export async function gerarResposta(
+  textoUsuario,
+  contextoDaSala = null,
+  contextoDoRadar = "",
+  userId = "anon"
+) {
+  // Compatibilidade com a assinatura antiga gerarResposta(texto, userId).
+  let userKey = userId;
+  let salaContexto = contextoDaSala;
+  let radarContexto = contextoDoRadar;
+  if (typeof contextoDaSala === "string" && arguments.length === 2) {
+    userKey = contextoDaSala;
+    salaContexto = null;
+    radarContexto = "";
+  }
+
   const texto = String(textoUsuario ?? "")
     .replace(/\s+/g, " ")
     .trim()
@@ -356,7 +462,7 @@ export async function gerarResposta(textoUsuario, userId = "anon") {
 
   const dataHora = respostaDataHora(texto);
   if (dataHora) {
-    salvarHistorico(userId, texto, dataHora);
+    salvarHistorico(userKey, texto, dataHora);
     return dataHora;
   }
 
@@ -370,12 +476,13 @@ export async function gerarResposta(textoUsuario, userId = "anon") {
     return "";
   }
 
-  const history = getHistorico(userId);
+  const history = getHistorico(userKey);
   const explicitSearch = pediuPesquisa(texto);
+  const systemInstruction = buildSystemPrompt(salaContexto, radarContexto);
   let lastError = null;
 
   for (let index = activeModelIndex; index < MODEL_CANDIDATES.length; index += 1) {
-    const model = getModel(index);
+    const model = getModel(index, systemInstruction);
     if (!model) continue;
 
     try {
@@ -438,7 +545,7 @@ export async function gerarResposta(textoUsuario, userId = "anon") {
       if (!reply) throw new Error("Gemini retornou resposta vazia");
 
       activeModelIndex = index;
-      salvarHistorico(userId, texto, reply);
+      salvarHistorico(userKey, texto, reply);
       return reply;
     } catch (error) {
       lastError = error;

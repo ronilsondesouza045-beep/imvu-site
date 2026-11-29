@@ -1,0 +1,68 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  parseCommand,
+  extractNickFromQuestion,
+  isRadarQuestion,
+} from "../src/commandRouter.js";
+import { buildSystemPrompt } from "../src/aiEngine.js";
+
+test("parseCommand reconhece os quatro comandos", () => {
+  assert.deepEqual(
+    { name: parseCommand("!vigiar Maria")?.name, args: parseCommand("!vigiar Maria")?.args },
+    { name: "vigiar", args: "Maria" }
+  );
+  assert.equal(parseCommand("!LOCALIZAR @ir0ni")?.name, "localizar");
+  assert.equal(parseCommand("!localizar @ir0ni")?.args, "@ir0ni");
+  assert.equal(parseCommand("!histórico lsaory")?.name, "historico");
+  assert.equal(parseCommand("!parar Maria")?.name, "parar");
+});
+
+test("parseCommand ignora mensagens normais", () => {
+  assert.equal(parseCommand("oi guardião, tudo bem?"), null);
+  assert.equal(parseCommand(""), null);
+});
+
+test("extractNickFromQuestion acha o alvo em perguntas comuns", () => {
+  assert.equal(extractNickFromQuestion("quem é lsaory?"), "lsaory");
+  assert.equal(extractNickFromQuestion("onde está a Maria?"), "Maria");
+  assert.equal(extractNickFromQuestion("cadê o ir0ni agora"), "ir0ni");
+  assert.equal(extractNickFromQuestion("você sabe onde está o João?"), "João");
+  assert.equal(extractNickFromQuestion("quem tá com a Bruna"), "Bruna");
+});
+
+test("extractNickFromQuestion não dispara em perguntas sobre a sala", () => {
+  assert.equal(extractNickFromQuestion("quem tá aqui?"), "");
+  assert.equal(extractNickFromQuestion("onde está você?"), "");
+  assert.equal(extractNickFromQuestion("quem é o guardião?"), "");
+  assert.equal(extractNickFromQuestion("bom dia, tudo bem?"), "");
+  assert.equal(isRadarQuestion("quem tá aqui?"), false);
+  assert.equal(isRadarQuestion("onde está a Maria?"), true);
+});
+
+test("buildSystemPrompt inclui sala, ocupantes e radar", () => {
+  const prompt = buildSystemPrompt(
+    {
+      roomId: "123-1",
+      name: "Festa da Lua",
+      owner: "Zyon99Error",
+      occupants: ["Maria", "João"],
+      count: 2,
+      privacy: "private",
+    },
+    'RADAR: alvo "ir0ni" está em ID: 999-2 · Pública.'
+  );
+
+  assert.match(prompt, /Festa da Lua/);
+  assert.match(prompt, /Zyon99Error/);
+  assert.match(prompt, /Maria, João/);
+  assert.match(prompt, /Total: 2/);
+  assert.match(prompt, /ir0ni/);
+  assert.match(prompt, /NÃO está na sala/);
+});
+
+test("buildSystemPrompt funciona sem contexto (conversa normal)", () => {
+  const prompt = buildSystemPrompt();
+  assert.match(prompt, /Guardião/);
+  assert.doesNotMatch(prompt, /Contexto do radar/);
+});
