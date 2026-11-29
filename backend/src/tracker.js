@@ -233,9 +233,10 @@ export class RadarTracker {
       value === "catvu_private" ||
       // Tier 3 so entra com roster confirmando o alvo na sala do amigo.
       value === "target_friends" ||
-      // Plano C: roster do amigo/seguidor confirmou o alvo na sala.
+      // Plano C: roster do amigo/seguidor/seguindo confirmou o alvo na sala.
       value === "social_graph" ||
-      value === "social_graph_followers"
+      value === "social_graph_followers" ||
+      value === "social_graph_following"
     ) {
       return "imq";
     }

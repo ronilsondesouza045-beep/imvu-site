@@ -17,14 +17,17 @@ import { fetchRoomSnapshot } from "./catvu.js";
 const CACHE_TTL_MS = 10 * 60_000;
 const MAX_FRIENDS = 50;
 const MAX_FOLLOWERS = 20;
+const MAX_FOLLOWING = 20;
 const MAX_FRIEND_CANDIDATES = 50;
 const MAX_CONCURRENCY = 5;
 const DEFAULT_DEADLINE_MS = 15_000;
 const ROOM_INFO_RACE_MS = 1_500;
 const MIN_FOLLOWERS_WINDOW_MS = 4_000;
+const MIN_FOLLOWING_WINDOW_MS = 4_000;
 
 const friendsCache = new Map();
 const followersCache = new Map();
+const followingCache = new Map();
 
 function cidFromUrl(value) {
   const match = /user-(\d+)\s*$/.exec(String(value || ""));
@@ -174,6 +177,48 @@ async function carregarSeguidores(api, cidAlvo, log, deadline) {
   if (followersCache.size > 200) {
     const oldest = followersCache.keys().next().value;
     if (oldest) followersCache.delete(oldest);
+  }
+  return online;
+}
+
+async function carregarSeguindo(api, cidAlvo, log, deadline) {
+  const cached = followingCache.get(cidAlvo);
+  if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
+    return cached.followers;
+  }
+
+  const env = await api
+    .getJson(
+      `/profile/profile-user-${cidAlvo}/subscriptions?limit=200`,
+      { timeout: remainingTimeout(deadline) }
+    )
+    .catch(() => null);
+
+  if (!env) {
+    if (Number(api.lastStatus) === 403) {
+      log.warn?.("Lista de seguindo bloqueada por privacidade");
+    } else {
+      log.warn?.("Lista de seguindo indisponivel; grafo social desativado");
+    }
+    followingCache.set(cidAlvo, { at: Date.now(), followers: [] });
+    return [];
+  }
+
+  const people = parsePeopleEnvelope(env, cidAlvo);
+  const online = people
+    .filter((person) => person.online === true)
+    .slice(0, MAX_FOLLOWING);
+
+  if (!online.length) {
+    // Nao cacheia vazio: na proxima tentativa alguem pode estar online.
+    followingCache.delete(cidAlvo);
+    return [];
+  }
+
+  followingCache.set(cidAlvo, { at: Date.now(), followers: online });
+  if (followingCache.size > 200) {
+    const oldest = followingCache.keys().next().value;
+    if (oldest) followingCache.delete(oldest);
   }
   return online;
 }
@@ -357,23 +402,47 @@ export async function buscarPorGrafoSocial(
       if (viaFriends) return viaFriends;
     }
 
-    // Fallback de seguidores: se os amigos falharam/estavam vazios ou nao
-    // acharam, tenta os seguidores online, respeitando o tempo restante.
-    if (deadline - Date.now() < MIN_FOLLOWERS_WINDOW_MS) return null;
+    // Fallback 1: seguidores online (subscribers).
+    if (deadline - Date.now() >= MIN_FOLLOWERS_WINDOW_MS) {
+      const followers = await carregarSeguidores(api, alvo, log, deadline);
+      if (followers.length) {
+        const viaFollowers = await procurarNasSalas({
+          api,
+          log,
+          alvo,
+          people: followers,
+          source: "social_graph_followers",
+          maxOnline: MAX_FOLLOWERS,
+          deadline,
+          seenRooms,
+        });
+        if (viaFollowers) return viaFollowers;
+      }
+    }
 
-    const followers = await carregarSeguidores(api, alvo, log, deadline);
-    if (!followers.length) return null;
+    // Fallback 2: quem o alvo segue (subscriptions/following).
+    if (deadline - Date.now() >= MIN_FOLLOWING_WINDOW_MS) {
+      log.info?.("Tentando grafo social via Following...");
+      const following = await carregarSeguindo(api, alvo, log, deadline);
+      log.info?.(
+        `${following.length} pessoas online encontradas na lista de Following.`
+      );
+      if (following.length) {
+        const viaFollowing = await procurarNasSalas({
+          api,
+          log,
+          alvo,
+          people: following,
+          source: "social_graph_following",
+          maxOnline: MAX_FOLLOWING,
+          deadline,
+          seenRooms,
+        });
+        if (viaFollowing) return viaFollowing;
+      }
+    }
 
-    return await procurarNasSalas({
-      api,
-      log,
-      alvo,
-      people: followers,
-      source: "social_graph_followers",
-      maxOnline: MAX_FOLLOWERS,
-      deadline,
-      seenRooms,
-    });
+    return null;
   } catch (error) {
     log.warn?.(
       `[social-graph] ${alvo} abortado: ${error?.message || error}`

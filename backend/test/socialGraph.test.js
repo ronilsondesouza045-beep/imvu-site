@@ -291,6 +291,106 @@ test("buscarPorGrafoSocial limita a 20 seguidores online", async () => {
   assert.ok(roomsChecked.every((cid) => Number(cid) < 200));
 });
 
+test("buscarPorGrafoSocial usa Following quando amigos e seguidores falham", async () => {
+  const logs = [];
+  const api = {
+    lastStatus: 0,
+    getJson: async (path) => {
+      if (String(path).includes("/friends")) {
+        api.lastStatus = 403;
+        return null;
+      }
+      if (String(path).includes("/subscribers")) {
+        api.lastStatus = 403;
+        return null;
+      }
+      if (String(path).includes("/subscriptions")) {
+        api.lastStatus = 200;
+        return friendsEnvelope("920", [
+          { cid: "88", username: "seguindo88", online: true },
+        ]);
+      }
+      return null;
+    },
+    presence: async () => false,
+    currentRoom: async (cid) => (cid === "88" ? "555-1" : ""),
+    roster: async () => [
+      { cid: "920", username: "alvo", displayName: "Alvo" },
+      { cid: "88", username: "seguindo88", displayName: "Seguindo 88" },
+    ],
+    roomInfo: async (rid) => ({
+      roomId: rid,
+      name: "Sala do Following",
+      privacy: "private",
+      owner: "seguindo88",
+      occupancy: 2,
+    }),
+    usernameOf: async () => "seguindo88",
+  };
+
+  const result = await buscarPorGrafoSocial("920", {
+    api,
+    log: {
+      info: (message) => logs.push(message),
+      warn: (message) => logs.push(message),
+    },
+    deadlineMs: 12_000,
+  });
+
+  assert.ok(result);
+  assert.equal(result.room.roomId, "555-1");
+  assert.equal(result.room.source, "social_graph_following");
+  assert.equal(result.room.detectedBy, "social_graph_following");
+  assert.ok(logs.includes("Tentando grafo social via Following..."));
+  assert.ok(
+    logs.some((message) =>
+      message.includes(
+        "pessoas online encontradas na lista de Following"
+      )
+    )
+  );
+});
+
+test("buscarPorGrafoSocial retorna null em 403 do Following", async () => {
+  const logs = [];
+  const api = {
+    lastStatus: 0,
+    getJson: async (path) => {
+      if (String(path).includes("/friends")) {
+        api.lastStatus = 403;
+        return null;
+      }
+      if (String(path).includes("/subscribers")) {
+        api.lastStatus = 403;
+        return null;
+      }
+      if (String(path).includes("/subscriptions")) {
+        api.lastStatus = 403;
+        return null;
+      }
+      return null;
+    },
+    presence: async () => false,
+    currentRoom: async () => "",
+    roster: async () => [],
+    roomInfo: async () => null,
+    usernameOf: async () => "",
+  };
+
+  const result = await buscarPorGrafoSocial("921", {
+    api,
+    log: {
+      info: (message) => logs.push(message),
+      warn: (message) => logs.push(message),
+    },
+    deadlineMs: 12_000,
+  });
+
+  assert.equal(result, null);
+  assert.ok(logs.includes("Tentando grafo social via Following..."));
+  assert.ok(logs.includes("Lista de seguindo bloqueada por privacidade"));
+});
+
 test("buscarPorGrafoSocial retorna null em 403 da lista de amigos", async () => {
   const logs = [];
   const api = {
