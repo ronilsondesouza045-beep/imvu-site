@@ -1203,7 +1203,7 @@ export class RadarTracker {
       const allRooms = await this.api
         .allPublicRooms({ pageSize: 100, concurrency: 10, ttl: 120_000 })
         .catch(() => []);
-      const rooms = allRooms.filter((room) => Number(room.occupancy) >= 2);
+      const rooms = allRooms.filter((room) => Number(room.occupancy) >= 1);
       if (!this.isActive(track, gen) || !rooms.length) return false;
 
       // Do fim para o começo: baixa ocupação/eventos recentes primeiro.
