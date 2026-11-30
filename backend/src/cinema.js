@@ -124,6 +124,8 @@ export class CinemaService {
       type: "cinema_ready",
       roomId,
       chat: Boolean(entry.subscription),
+      occupants: [...entry.occupants.values()],
+      total: entry.occupants.size,
       at: Date.now(),
     });
     for (const message of entry.recent) wsClient.send(message);

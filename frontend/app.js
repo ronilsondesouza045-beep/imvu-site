@@ -39,6 +39,7 @@
     serverStatus: null,
     catalogNick: "",
     catalog: [],
+    catalogWatching: new Set(),
   };
 
   const alerts = {
@@ -338,6 +339,13 @@
       state.connected = false;
       state.ws = null;
       alerts.boundToBackend = false;
+      state.catalogWatching.clear();
+      for (const entry of state.catalog) {
+        entry.observing = false;
+        entry.occupants = [];
+        entry.liveTotal = null;
+      }
+      catalogRender();
       setConnection("offline");
       scheduleReconnect();
     });
@@ -1155,6 +1163,7 @@
         }
         renderTarget();
         alertsRender();
+        catalogRender();
         if (
           alerts.enabled &&
           !alerts.busy &&
@@ -1236,6 +1245,12 @@
             lastSeenAt: Date.now(),
             source: room.source || "live",
             active: room.roomId === primary?.roomId,
+            occupants: Array.isArray(room.occupants) ? room.occupants : [],
+            liveTotal: Number.isFinite(Number(room.total))
+              ? Number(room.total)
+              : Array.isArray(room.occupants)
+                ? room.occupants.length
+                : 0,
           });
         }
         if (message.target) state.target = message.target;
@@ -1346,6 +1361,23 @@
             }
             if (state.room?.roomId === roomId) state.occupants = room.occupants;
           }
+          if (state.catalogNick) {
+            const catalogEntry = state.catalog.find(
+              (item) => item.roomId === String(roomId)
+            );
+            if (catalogEntry) {
+              if (!Array.isArray(catalogEntry.occupants)) catalogEntry.occupants = [];
+              if (
+                !catalogEntry.occupants.some(
+                  (item) => String(item.cid) === String(person.cid)
+                )
+              ) {
+                catalogEntry.occupants.push(person);
+              }
+              catalogEntry.liveTotal = catalogEntry.occupants.length;
+              catalogRender();
+            }
+          }
           renderRoom();
           renderOccupants();
         }
@@ -1370,6 +1402,18 @@
             room.occupants = room.occupants.filter((item) => item.cid !== cid);
             room.total = room.occupants.length;
             if (state.room?.roomId === roomId) state.occupants = room.occupants;
+          }
+          if (state.catalogNick) {
+            const catalogEntry = state.catalog.find(
+              (item) => item.roomId === String(roomId)
+            );
+            if (catalogEntry && Array.isArray(catalogEntry.occupants)) {
+              catalogEntry.occupants = catalogEntry.occupants.filter(
+                (item) => String(item.cid) !== String(cid)
+              );
+              catalogEntry.liveTotal = catalogEntry.occupants.length;
+              catalogRender();
+            }
           }
           renderRoom();
           renderOccupants();
@@ -1480,6 +1524,67 @@
         });
         alertLogAdd(message.message || "Falha nos alertas");
         break;
+
+      case "cinema_ready": {
+        const entry = state.catalog.find(
+          (item) => item.roomId === String(message.roomId || "")
+        );
+        if (!entry) break;
+        entry.observing = true;
+        entry.occupants = Array.isArray(message.occupants) ? message.occupants : [];
+        entry.liveTotal = Number.isFinite(Number(message.total))
+          ? Number(message.total)
+          : entry.occupants.length;
+        catalogRender();
+        break;
+      }
+
+      case "cinema_occupant_join": {
+        const entry = state.catalog.find(
+          (item) => item.roomId === String(message.roomId || "")
+        );
+        const person = message.occupant;
+        if (!entry || !person?.cid) break;
+        if (!Array.isArray(entry.occupants)) entry.occupants = [];
+        if (
+          !entry.occupants.some(
+            (item) => String(item.cid) === String(person.cid)
+          )
+        ) {
+          entry.occupants.push(person);
+        }
+        entry.observing = true;
+        entry.liveTotal = entry.occupants.length;
+        catalogRender();
+        break;
+      }
+
+      case "cinema_occupant_leave": {
+        const entry = state.catalog.find(
+          (item) => item.roomId === String(message.roomId || "")
+        );
+        if (!entry || !Array.isArray(entry.occupants)) break;
+        entry.occupants = entry.occupants.filter(
+          (item) => String(item.cid) !== String(message.cid)
+        );
+        entry.liveTotal = entry.occupants.length;
+        catalogRender();
+        break;
+      }
+
+      case "cinema_error": {
+        const roomId = String(message.roomId || "");
+        state.catalogWatching.delete(roomId);
+        const entry = state.catalog.find((item) => item.roomId === roomId);
+        if (entry) {
+          entry.observing = false;
+          entry.unavailable = true;
+          entry.occupants = [];
+          entry.liveTotal = null;
+          catalogRender();
+        }
+        break;
+      }
 
       case "pong":
         break;
@@ -1710,9 +1815,12 @@
 
   function catalogSave() {
     if (!state.catalogNick) return;
+    const serializable = state.catalog.map(
+      ({ occupants, liveTotal, observing, ...rest }) => rest
+    );
     safeStorage.set(
       catalogStoreKey(state.catalogNick),
-      JSON.stringify(state.catalog.slice(0, 30))
+      JSON.stringify(serializable.slice(0, 30))
     );
   }
 
@@ -1731,6 +1839,9 @@
             source: String(item.source || ""),
             lastSeenAt: catalogTimeOf(item.lastSeenAt),
             active: false,
+            observing: false,
+            occupants: [],
+            liveTotal: null,
           }))
           .slice(0, 30);
       }
@@ -1752,6 +1863,14 @@
       if (entry.privacy) existing.privacy = entry.privacy;
       if (entry.source) existing.source = entry.source;
       existing.active = Boolean(entry.active);
+      if (Array.isArray(entry.occupants)) {
+        existing.occupants = entry.occupants;
+        existing.liveTotal = Number.isFinite(Number(entry.liveTotal))
+          ? Number(entry.liveTotal)
+          : entry.occupants.length;
+      } else if (entry.liveTotal !== undefined) {
+        existing.liveTotal = entry.liveTotal;
+      }
     } else {
       state.catalog.push({
         roomId,
@@ -1760,6 +1879,14 @@
         source: entry.source || "",
         lastSeenAt,
         active: Boolean(entry.active),
+        observing: false,
+        occupants: Array.isArray(entry.occupants) ? entry.occupants : [],
+        liveTotal:
+          entry.liveTotal !== undefined
+            ? entry.liveTotal
+            : Array.isArray(entry.occupants)
+              ? entry.occupants.length
+              : null,
       });
     }
     state.catalog.sort((a, b) => (b.lastSeenAt || 0) - (a.lastSeenAt || 0));
@@ -1777,6 +1904,7 @@
     if (els.catalogCount) els.catalogCount.textContent = String(state.catalog.length);
     const list = els.catalogList;
     if (!list) return;
+    syncCatalogObservers();
     list.replaceChildren();
     if (!state.catalog.length) {
       const empty = document.createElement("div");
@@ -1786,8 +1914,15 @@
       return;
     }
     for (const entry of state.catalog) {
+      const occupants = Array.isArray(entry.occupants) ? entry.occupants : [];
+      const live = Boolean(entry.active || entry.observing);
+      const total = Number.isFinite(Number(entry.liveTotal))
+        ? Number(entry.liveTotal)
+        : occupants.length;
       const item = document.createElement("div");
       item.className = `catalog-item${entry.active ? " is-active" : ""}`;
+      const top = document.createElement("div");
+      top.className = "catalog-top";
       const main = document.createElement("div");
       main.className = "catalog-main";
       const name = document.createElement("div");
@@ -1795,8 +1930,14 @@
       name.textContent = entry.roomName || `Sala ${entry.roomId}`;
       const meta = document.createElement("div");
       meta.className = "catalog-meta";
-      const privacy = String(entry.privacy || "").toLowerCase() === "private" ? "Privada" : "Pública";
-      meta.textContent = `#${entry.roomId} · ${privacy}${entry.source === "cache" ? " · cache" : ""}`;
+      const privacy =
+        String(entry.privacy || "").toLowerCase() === "private" ? "Privada" : "Pública";
+      const liveText = live
+        ? `${total} ${total === 1 ? "pessoa" : "pessoas"} agora`
+        : "";
+      meta.textContent = `#${entry.roomId} · ${privacy}${
+        entry.source === "cache" ? " · cache" : ""
+      }${entry.unavailable ? " · sem acesso" : ""}${liveText ? ` · ${liveText}` : ""}`;
       main.append(name, meta);
       const age = document.createElement("span");
       age.className = "catalog-age";
@@ -1805,8 +1946,83 @@
       open.className = "catalog-open";
       open.href = `imvu://room/${entry.roomId}`;
       open.textContent = "Abrir";
-      item.append(main, age, open);
+      top.append(main, age, open);
+      item.append(top);
+
+      if (live) {
+        const roster = document.createElement("div");
+        roster.className = "room-roster catalog-roster";
+        const shown = occupants.slice(0, 12);
+        for (const person of shown) {
+          const chip = document.createElement("span");
+          chip.className = `room-roster-chip${
+            String(person.cid) === String(state.target?.cid) ? " is-target" : ""
+          }`;
+          chip.title = person.displayName || person.username || "";
+          chip.appendChild(createAvatar(person, "room-roster-avatar"));
+          const nick = document.createElement("span");
+          nick.textContent = person.displayName || person.username || person.cid || "?";
+          chip.appendChild(nick);
+          roster.appendChild(chip);
+        }
+        if (!shown.length) {
+          const empty = document.createElement("span");
+          empty.className = "room-roster-empty";
+          empty.textContent = entry.observing ? "vazia agora" : "sem ocupantes visíveis";
+          roster.appendChild(empty);
+        }
+        item.append(roster);
+      }
       list.appendChild(item);
+    }
+  }
+
+  function syncCatalogObservers() {
+    const desired = new Set();
+    if (state.watching && state.currentNick) {
+      state.catalog
+        .filter(
+          (entry) =>
+            !entry.active &&
+            !entry.unavailable &&
+            /^\d+-\d+$/.test(String(entry.roomId))
+        )
+        .slice(0, 5)
+        .forEach((entry) => desired.add(entry.roomId));
+    }
+
+    for (const roomId of [...state.catalogWatching]) {
+      if (desired.has(roomId)) continue;
+      wsSend({ type: "cinema_leave", roomId });
+      state.catalogWatching.delete(roomId);
+      const entry = state.catalog.find((item) => item.roomId === roomId);
+      if (entry) {
+        entry.observing = false;
+        if (!entry.active) {
+          entry.occupants = [];
+          entry.liveTotal = null;
+        }
+      }
+    }
+
+    for (const roomId of desired) {
+      if (state.catalogWatching.has(roomId)) continue;
+      if (!wsSend({ type: "cinema_join", roomId })) continue;
+      state.catalogWatching.add(roomId);
+      const entry = state.catalog.find((item) => item.roomId === roomId);
+      if (entry) entry.observing = true;
+    }
+  }
+
+  function stopCatalogObservers() {
+    for (const roomId of [...state.catalogWatching]) {
+      wsSend({ type: "cinema_leave", roomId });
+      state.catalogWatching.delete(roomId);
+    }
+    for (const entry of state.catalog) {
+      entry.observing = false;
+      entry.occupants = [];
+      entry.liveTotal = null;
     }
   }
 
@@ -1834,6 +2050,7 @@
   }
 
   function catalogReset() {
+    stopCatalogObservers();
     if (state.catalogNick && state.catalog.length) {
       state.catalog.forEach((item) => {
         item.active = false;

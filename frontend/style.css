@@ -713,8 +713,8 @@ kbd {
 
 .catalog-item {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  flex-direction: column;
+  gap: 8px;
   padding: 10px 12px;
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -724,6 +724,16 @@ kbd {
 .catalog-item.is-active {
   border-color: rgba(52, 211, 153, 0.35);
   background: rgba(52, 211, 153, 0.05);
+}
+
+.catalog-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.catalog-roster {
+  margin-top: 1px;
 }
 
 .catalog-main {
@@ -2572,9 +2582,13 @@ body[data-view="look"] .alert-cta {
   }
 
   .catalog-item {
-    flex-wrap: wrap;
     gap: 6px;
     padding: 9px 10px;
+  }
+
+  .catalog-top {
+    flex-wrap: wrap;
+    gap: 6px;
   }
 
   .catalog-main {
