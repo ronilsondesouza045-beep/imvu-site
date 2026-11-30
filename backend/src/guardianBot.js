@@ -52,6 +52,13 @@ const SUBSCRIPTION_CHECK_MS = 60_000;
 const REJOIN_BASE_DELAY_MS = 15_000;
 const REJOIN_MAX_DELAY_MS = 5 * 60_000;
 const ROOM_ID = /^\d+-\d+$/;
+const CLIENT_ID = /^[A-Za-z0-9_-]{8,80}$/;
+
+function roomConflictError(message) {
+  const error = new Error(message);
+  error.statusCode = 409;
+  return error;
+}
 
 // O @imvu/client envia POST {} em /participants; o IMVU exige o id.
 // O patch é aplicado uma única vez por Client para funcionar com joins
@@ -232,10 +239,11 @@ class GuardianBot {
     });
   }
 
-  createState(botRoom) {
+  createState(botRoom, ownerClientId = "") {
     return {
       roomId: botRoom.id,
       roomName: botRoom.name || botRoom.id,
+      ownerClientId: clean(ownerClientId),
       armed: true,
       joining: false,
       rejoining: false,
@@ -387,31 +395,69 @@ class GuardianBot {
     );
   }
 
-  async join(roomId, { modo = "guardiao", resume = false, rejoin = false } = {}) {
+  async join(
+    roomId,
+    {
+      modo = "guardiao",
+      resume = false,
+      rejoin = false,
+      clientId = "",
+      ownerClientId = "",
+    } = {}
+  ) {
     const id = clean(roomId);
+    const requester = clean(clientId);
     if (!ROOM_ID.test(id)) {
       throw new Error("ID de sala invalido. Use o formato 123456-1.");
     }
     if (modo !== "guardiao") {
       throw new Error("Modo invalido. Use modo=guardiao.");
     }
+    if (requester && !CLIENT_ID.test(requester)) {
+      throw new Error("Sessao invalida. Recarregue a pagina.");
+    }
     if (this.stopping) {
       throw new Error("O Guardiao esta encerrando. Tente novamente em instantes.");
     }
 
-    const pending = this.joiningRooms.get(id);
-    if (pending) return pending;
-
     const state = this.rooms.get(id);
+    const owner = clean(state?.ownerClientId);
+    const ownedByOther = Boolean(owner && requester && owner !== requester);
+    if (!resume && !rejoin) {
+      if (ownedByOther) {
+        // Sala ativa: so a sessao dona controla. Sala expirada/desligada
+        // pode ser ativada por outro navegador.
+        if (state?.armed || isSubscriptionActive(id)) {
+          throw roomConflictError(
+            "Essa sala ja esta com o Guardiao ativo em outro navegador. Desligue por la ou aguarde a assinatura expirar."
+          );
+        }
+        state.ownerClientId = requester;
+      } else if (!owner && requester && state) {
+        state.ownerClientId = requester;
+      }
+    }
+
+    const pending = this.joiningRooms.get(id);
+    if (pending) {
+      if (requester && pending.ownerClientId && pending.ownerClientId !== requester) {
+        throw roomConflictError(
+          "Essa sala esta sendo ativada em outro navegador. Tente novamente em instantes."
+        );
+      }
+      return pending;
+    }
+
     const current = this.bot?.rooms.get(id);
     if (state?.armed && current && !current.session.closed) {
       this.clearRejoin(id);
       state.joining = false;
       state.rejoining = false;
       state.lastError = "";
+      if (!state.ownerClientId && requester) state.ownerClientId = requester;
       if (!resume) state.subscription = ensureSubscription(id);
-      setGuardianRoom(id);
-      return this.statusForRoom(id);
+      setGuardianRoom(id, state.ownerClientId || "");
+      return this.statusForRoom(id, requester);
     }
 
     if (resume && !isSubscriptionActive(id)) {
@@ -420,7 +466,13 @@ class GuardianBot {
       throw new Error("Assinatura expirada; Guardiao nao retomou a sala.");
     }
 
-    const promise = this.doJoin(id, { resume, rejoin });
+    const promise = this.doJoin(id, {
+      resume,
+      rejoin,
+      clientId: requester,
+      ownerClientId: clean(ownerClientId),
+    });
+    promise.ownerClientId = requester || clean(ownerClientId) || owner;
     this.joiningRooms.set(id, promise);
     try {
       return await promise;
@@ -429,8 +481,15 @@ class GuardianBot {
     }
   }
 
-  async doJoin(id, { resume = false, rejoin = false } = {}) {
+  async doJoin(
+    id,
+    { resume = false, rejoin = false, clientId = "", ownerClientId = "" } = {}
+  ) {
     const previous = this.rooms.get(id);
+    const requester = clean(clientId);
+    const persistedOwner = clean(ownerClientId);
+    const previousOwner = clean(previous?.ownerClientId);
+    const nextOwner = persistedOwner || previousOwner || (resume || rejoin ? "" : requester);
     this.clearRejoin(id);
     if (previous) {
       previous.joining = true;
@@ -464,7 +523,8 @@ class GuardianBot {
         throw new Error("Assinatura expirada; Guardiao nao retomou a sala.");
       }
 
-      const next = previous || this.createState(botRoom);
+      const next = previous || this.createState(botRoom, nextOwner);
+      if (!next.ownerClientId && nextOwner) next.ownerClientId = nextOwner;
       const wasArmed = Boolean(previous?.armed);
       if (previous && !wasArmed) {
         next.events = [];
@@ -493,7 +553,7 @@ class GuardianBot {
       );
       this.refreshRoomContext(id);
 
-      setGuardianRoom(id);
+      setGuardianRoom(id, next.ownerClientId || "");
       this.pushEvent(
         id,
         rejoin ? "rejoin" : "connect",
@@ -518,7 +578,7 @@ class GuardianBot {
         ).catch(() => {});
       }
 
-      return this.statusForRoom(id);
+      return this.statusForRoom(id, requester);
     } catch (error) {
       const state = this.rooms.get(id);
       if (state) {
@@ -544,10 +604,10 @@ class GuardianBot {
     }
   }
 
-  async leave({ logout = false, preserveState = false, roomId = "" } = {}) {
+  async leave({ logout = false, preserveState = false, roomId = "", clientId = "" } = {}) {
     const id = clean(roomId);
     if (id) {
-      return this.leaveRoom(id, { preserveState, logout });
+      return this.leaveRoom(id, { preserveState, logout, clientId });
     }
 
     const ids = new Set([
@@ -567,10 +627,33 @@ class GuardianBot {
 
   async leaveRoom(
     roomId,
-    { preserveState = false, silent = false, keepState = false, logout = false } = {}
+    {
+      preserveState = false,
+      silent = false,
+      keepState = false,
+      logout = false,
+      clientId = "",
+    } = {}
   ) {
     const id = clean(roomId);
+    const requester = clean(clientId);
     const state = this.rooms.get(id);
+    if (requester) {
+      if (!state) {
+        const error = new Error("Sessao nao encontrada para esta sala.");
+        error.statusCode = 404;
+        throw error;
+      }
+      const owner = clean(state.ownerClientId);
+      if (!owner) {
+        state.ownerClientId = requester;
+        setGuardianRoom(id, requester);
+      } else if (owner !== requester) {
+        const error = new Error("Essa sala pertence a outra sessao do Guardiao.");
+        error.statusCode = 403;
+        throw error;
+      }
+    }
     if (state) {
       state.armed = false;
       state.joining = false;
@@ -596,7 +679,7 @@ class GuardianBot {
     if (logout && !hasLiveRoom) await this.logout();
 
     if (!silent) console.log(`[guardian] saiu da sala ${id}`);
-    return this.statusForRoom(id);
+    return this.statusForRoom(id, requester);
   }
 
   async logout() {
@@ -653,6 +736,7 @@ class GuardianBot {
     if (!states.length) return null;
 
     const active = [];
+    const owners = new Map();
     for (const state of states) {
       if (!state?.room_id || !ROOM_ID.test(String(state.room_id))) continue;
       if (!isSubscriptionActive(state.room_id)) {
@@ -660,6 +744,7 @@ class GuardianBot {
         continue;
       }
       active.push(String(state.room_id));
+      owners.set(String(state.room_id), String(state.owner_client || ""));
     }
     if (!active.length) return null;
 
@@ -675,7 +760,11 @@ class GuardianBot {
       if (this.stopping) break;
       try {
         console.log(`[guardian] retomando sala ${roomId} apos restart`);
-        await this.join(roomId, { modo: "guardiao", resume: true });
+        await this.join(roomId, {
+          modo: "guardiao",
+          resume: true,
+          ownerClientId: owners.get(roomId) || "",
+        });
         this.pushEvent(roomId, "resume", `🔄 Sala ${roomId} retomada apos restart`);
       } catch (error) {
         this.setRoomError(roomId, error);
@@ -1338,14 +1427,38 @@ class GuardianBot {
   }
 
   /**
-   * Status com escopo de sala. Só devolve os detalhes reais daquela sala;
-   * nunca vaza nome, contadores ou eventos de outra sala.
+   * Status com escopo de sala e de sessao. So devolve os detalhes reais
+   * para o navegador que ativou o Guardiao naquela sala.
    */
-  statusForRoom(roomId) {
+  isRoomOwner(roomId, clientId) {
     const id = String(roomId || "");
-    if (!ROOM_ID.test(id)) return null;
+    const requester = clean(clientId);
+    if (!ROOM_ID.test(id) || !CLIENT_ID.test(requester)) return false;
+    const state = this.rooms.get(id);
+    if (!state) return false;
+    const owner = clean(state.ownerClientId);
+    if (!owner) {
+      state.ownerClientId = requester;
+      setGuardianRoom(id, requester);
+      return true;
+    }
+    return owner === requester;
+  }
+
+  statusForRoom(roomId, clientId = "") {
+    const id = String(roomId || "");
+    const requester = clean(clientId);
+    if (!ROOM_ID.test(id) || !CLIENT_ID.test(requester)) return null;
 
     const state = this.rooms.get(id);
+    if (!state) return null;
+    const owner = clean(state.ownerClientId);
+    if (!owner) {
+      state.ownerClientId = requester;
+      setGuardianRoom(id, requester);
+    } else if (owner !== requester) {
+      return null;
+    }
     const botRoom = this.bot?.rooms.get(id);
     const connected = this.isConnected(id);
     const subscription = getSubscription(id) || state?.subscription || null;
@@ -1378,7 +1491,7 @@ class GuardianBot {
       subscription,
       events: state?.events?.slice(0, 8) || [],
       warning: "",
-      lastError: state?.lastError || this.lastError || "",
+      lastError: state?.lastError || "",
     };
 
     return base;

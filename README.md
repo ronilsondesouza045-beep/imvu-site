@@ -272,7 +272,7 @@ O sino no header abre o painel **Alertas**:
 4. Opcional: **Avisar também quando alguém entrar ou sair da sala** (`occupants: true`).
 5. Clique na notificação abre o site já no nick monitorado.
 
-Se o navegador não suportar Push (ou a assinatura demorar), o painel cai no modo **aba aberta**: as notificações continuam enquanto a aba estiver aberta/minimizada. No iPhone, instale o site na tela inicial (iOS 16.4+) para o push funcionar.
+Se o navegador não suportar Push (ou a assinatura demorar), o painel cai no modo **aba aberta**: as notificações continuam enquanto a aba estiver aberta/minimizada. No iPhone, instale o site na tela inicial (iOS 16.4+) para o push funcionar. A assinatura push é vinculada ao `clientId` do navegador: outra sessão não consegue parar nem testar os seus alertas.
 
 O backend guarda as assinaturas em memória. Se o backend reiniciar, reative os alertas no painel. O workflow `.github/workflows/keepalive.yml` faz um ping no `/health` a cada 5 minutos para manter o Render acordado e renovar a presença do bot.
 
@@ -315,19 +315,19 @@ O `!historico` cruza três fontes: a tabela `historico_salas` (alimentada pelo �
 **Como usar:**
 
 1. Abra o site e clique na aba **🛡️ Ferramentas para Sala**.
-2. Cole o ID da sua sala do IMVU (ex.: `391509865-1`) e clique em **Ativar Guardião 24h**. O site envia `POST /api/bot/join` com `{ "roomId": "...", "modo": "guardiao" }`.
+2. Cole o ID da sua sala do IMVU (ex.: `391509865-1`) e clique em **Ativar Guardião 24h**. O site envia `POST /api/bot/join` com `{ "roomId": "...", "modo": "guardiao", "clientId": "<sessao do navegador>" }`.
 3. Para conversar, chame pelo nome: **"tropinha1, faz uma piada"** ou **"Guardião, pesquise sobre as promoções do IMVU"**. Mensagens sem o nome do bot são ignoradas. O Guardião responde em alguns segundos (a busca na internet pode levar um pouco mais).
 4. Para parar, clique em **Desligar Guardião** (ou chame `POST /api/bot/leave`).
 
-**Privacidade do status:** ao ativar, o navegador salva a sala em `localStorage` com a chave `guarding_room_id`. O painel **Status do Guardião** só aparece nesse navegador e só consulta aquela sala. Em outro computador ou aba anônima, o painel fica oculto e apenas o formulário de ativação aparece.
+**Privacidade por navegador:** o site gera um `clientId` anônimo (chave `radar:clientId` no `localStorage`) e o backend vincula a ativação do Guardião a ele. Só esse navegador vê o status/eventos, desliga o bot ou ativa o Detetive naquela sala; outro navegador recebe **409/403** mesmo sabendo o ID da sala. A sala também fica salva localmente em `guarding_room_id`. Se os dados do navegador forem apagados, o controle fica com a sessão antiga até a assinatura expirar.
 
 **Endpoints:**
 
 | Método | Rota | Função |
 |---|---|---|
-| `GET` | `/api/bot/status?roomId=391509865-1` | status com escopo da sala; sem `roomId` não expõe sala/contadores |
-| `POST` | `/api/bot/join` | body `{ "roomId": "391509865-1", "modo": "guardiao" }`; loga e entra na sala |
-| `POST` | `/api/bot/leave` | sai da sala e faz logout do bot |
+| `GET` | `/api/bot/status?roomId=391509865-1&clientId=<sessao>` | status escopado à sala e ao navegador; sem `clientId` válido não expõe nada |
+| `POST` | `/api/bot/join` | body `{ "roomId": "...", "modo": "guardiao", "clientId": "<sessao>" }`; loga e entra na sala |
+| `POST` | `/api/bot/leave` | body `{ "roomId": "...", "clientId": "<sessao>" }`; só a sessão dona desconecta o bot |
 | `GET` / `POST` | `/api/bot/keepalive` | renova a presença no chat e serve de ping para o Render |
 
 **Keepalive no Render:** o workflow do GitHub Actions chama `GET /api/bot/keepalive` a cada 5 minutos para o Render free não dormir; um cron externo também funciona. O endpoint também renova a presença do bot. O keepalive interno do IMQ (45 s) mantém a conexão viva enquanto o processo estiver acordado.
@@ -340,9 +340,9 @@ A aba **🛡️ Ferramentas para Sala** tem duas seções separadas: **Ativar Gu
 
 **Como funciona:**
 
-- O navegador gera um `dono_id` (UUID) e salva em `localStorage` na chave `detetive_dono_id`. O painel só lista os detetives daquele `dono_id`.
+- O navegador usa o mesmo `clientId` anônimo do Guardião (`radar:clientId`) como `dono_id`. O painel só lista os detetives daquele ID.
 - A tabela `detetives_ativos` (`backend/data/radar.db`) guarda `id`, `dono_id`, `sala_do_dono`, `nick_alvo`, `cid_alvo`, timestamps.
-- A ativação exige que o Guardião esteja conectado na `sala_do_dono`; senão retorna **409**.
+- A ativação exige que o Guardião esteja conectado na `sala_do_dono` **e que o `dono_id` seja a mesma sessão que ativou o Guardião nessa sala**; senão retorna **409**.
 - O backend usa o tracker para vigiar o alvo (cliente fake, sem WebSocket) e reage ao hook de troca de sala.
 - **Na ativação**, o bot consulta a sala atual (relation/tracker), o tipo (My Room/AP/privada/pública), a ocupação e o roster, e envia um relatório como:
   `🕵️ Maria está na sala The Penthouse (My Room).`

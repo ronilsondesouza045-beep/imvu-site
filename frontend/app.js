@@ -52,6 +52,7 @@
     pushEnabled: false,
     busy: false,
     boundToBackend: false,
+    clientId: "",
     pendingTimer: null,
     expiryTimer: null,
     closeTimer: null,
@@ -239,6 +240,29 @@
       }
     },
   };
+
+  const CLIENT_ID_KEY = "radar:clientId";
+  let memoryClientId = "";
+
+  function createClientId() {
+    try {
+      if (window.crypto?.randomUUID) return crypto.randomUUID();
+      const bytes = new Uint8Array(16);
+      if (window.crypto?.getRandomValues) crypto.getRandomValues(bytes);
+      else for (let index = 0; index < bytes.length; index += 1) bytes[index] = Math.floor(Math.random() * 256);
+      return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    } catch {
+      return `m${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+    }
+  }
+
+  function getRadarClientId() {
+    const stored = String(safeStorage.get(CLIENT_ID_KEY) || "");
+    if (/^[A-Za-z0-9_-]{8,80}$/.test(stored)) return stored;
+    if (!memoryClientId) memoryClientId = createClientId();
+    safeStorage.set(CLIENT_ID_KEY, memoryClientId);
+    return memoryClientId;
+  }
 
   // ---------------- conexao WebSocket ----------------
 
@@ -655,6 +679,7 @@
       type: "alert_start",
       nick,
       subscription: alerts.subscription,
+      clientId: alerts.clientId,
       settings: { occupants: alerts.settings.occupants },
     });
     if (!sent) return false;
@@ -779,7 +804,10 @@
   async function disableAlerts({ silent = false } = {}) {
     const endpoint = alerts.subscription?.endpoint || "";
     if (endpoint) {
-      await wsSendWhenOpen({ type: "alert_stop", endpoint }, 3_000).catch(() => false);
+      await wsSendWhenOpen(
+        { type: "alert_stop", endpoint, clientId: alerts.clientId },
+        3_000
+      ).catch(() => false);
     }
     try {
       const registration = alerts.registration || (await registerServiceWorker());
@@ -831,12 +859,17 @@
     }
     await showLocalNotification("Teste de alerta", "Se você está vendo isso, as notificações estão funcionando.");
     if (alerts.enabled && alerts.mode === "push" && alerts.subscription?.endpoint) {
-      wsSend({ type: "alert_test", endpoint: alerts.subscription.endpoint });
+      wsSend({
+        type: "alert_test",
+        endpoint: alerts.subscription.endpoint,
+        clientId: alerts.clientId,
+      });
     }
     toast("Teste enviado", { kind: "success", detail: "Veja a notificação do navegador." });
   }
 
   async function initAlerts() {
+    alerts.clientId = getRadarClientId();
     alerts.permission = typeof Notification !== "undefined" ? Notification.permission : "unsupported";
     alertsLoadSettings();
     await fetchPushConfig().catch(() => false);

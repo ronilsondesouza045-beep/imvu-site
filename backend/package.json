@@ -8,7 +8,8 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "test:watcher": "node --test test/roomWatcher.test.js test/detectiveWatcher.test.js test/privateRoom.test.js"
+    "test:watcher": "node --test test/roomWatcher.test.js test/detectiveWatcher.test.js test/privateRoom.test.js",
+    "test:guardian": "node --test test/guardianIsolation.test.js"
   },
   "engines": {
     "node": ">=22"

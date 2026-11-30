@@ -43,9 +43,21 @@ try {
     CREATE TABLE IF NOT EXISTS guardioes_estado (
       room_id TEXT PRIMARY KEY,
       armed INTEGER NOT NULL DEFAULT 1,
+      owner_client TEXT NOT NULL DEFAULT '',
       updated_at TEXT NOT NULL
     );
   `);
+  try {
+    const columns = db.prepare("PRAGMA table_info(guardioes_estado)").all();
+    if (!columns.some((column) => column.name === "owner_client")) {
+      db.exec(
+        "ALTER TABLE guardioes_estado ADD COLUMN owner_client TEXT NOT NULL DEFAULT ''"
+      );
+      console.log("[guardian] coluna owner_client adicionada em guardioes_estado");
+    }
+  } catch (error) {
+    console.warn(`[guardian] migracao de owner_client falhou: ${error?.message || error}`);
+  }
   console.log(`[guardian] assinaturas sqlite prontas em ${dbPath}`);
 } catch (error) {
   db = null;
@@ -70,17 +82,21 @@ const renewStmt = db?.prepare(`
 `);
 
 const listStateStmt = db?.prepare(`
-  SELECT room_id, armed, updated_at
+  SELECT room_id, armed, owner_client, updated_at
   FROM guardioes_estado
   WHERE armed = 1
   ORDER BY updated_at ASC
 `);
 
 const setStateStmt = db?.prepare(`
-  INSERT INTO guardioes_estado (room_id, armed, updated_at)
-  VALUES (@room_id, 1, @updated_at)
+  INSERT INTO guardioes_estado (room_id, armed, owner_client, updated_at)
+  VALUES (@room_id, 1, @owner_client, @updated_at)
   ON CONFLICT(room_id) DO UPDATE SET
     armed = 1,
+    owner_client = CASE
+      WHEN excluded.owner_client <> '' THEN excluded.owner_client
+      ELSE guardioes_estado.owner_client
+    END,
     updated_at = excluded.updated_at
 `);
 
@@ -98,6 +114,7 @@ try {
   if (legacy?.room_id && ROOM_ID.test(String(legacy.room_id)) && setStateStmt) {
     setStateStmt.run({
       room_id: String(legacy.room_id),
+      owner_client: "",
       updated_at: legacy.updated_at || new Date().toISOString(),
     });
     db.prepare("DELETE FROM guardiao_estado WHERE id = 1").run();
@@ -175,11 +192,16 @@ export function isSubscriptionActive(roomId) {
 }
 
 /** Guarda uma sala ativa para o Guardiao voltar sozinho depois de um restart. */
-export function setGuardianRoom(roomId) {
+export function setGuardianRoom(roomId, ownerClientId = "") {
   const id = String(roomId || "");
+  const owner = String(ownerClientId || "").trim().slice(0, 80);
   if (!db || !setStateStmt || !ROOM_ID.test(id)) return false;
   try {
-    setStateStmt.run({ room_id: id, updated_at: new Date().toISOString() });
+    setStateStmt.run({
+      room_id: id,
+      owner_client: owner,
+      updated_at: new Date().toISOString(),
+    });
     return true;
   } catch (error) {
     console.warn(`[guardian] falha ao gravar estado: ${error?.message || error}`);
@@ -207,6 +229,7 @@ export function listGuardianRooms() {
     return listStateStmt.all().map((row) => ({
       room_id: row.room_id,
       armed: Boolean(row.armed),
+      owner_client: row.owner_client || "",
       updated_at: row.updated_at,
     }));
   } catch (error) {

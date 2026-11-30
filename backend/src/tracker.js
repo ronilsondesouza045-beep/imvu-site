@@ -2744,6 +2744,7 @@ export class RadarTracker {
     const nick = safeNick(message?.nick);
     const subscription = message?.subscription;
     const settings = { occupants: Boolean(message?.settings?.occupants) };
+    const clientId = String(message?.clientId || "").trim().slice(0, 80);
     if (!nick) throw new Error("nick obrigatorio");
     if (!this.validSubscription(subscription)) throw new Error("subscription invalida");
     if (!pushAvailable()) throw new Error("push nao configurado no servidor");
@@ -2772,6 +2773,7 @@ export class RadarTracker {
       subscription,
       settings,
       track,
+      clientId,
       createdAt: now(),
       expiresAt: now() + ALERT_TTL_MS,
       timer: null,
@@ -2818,7 +2820,10 @@ export class RadarTracker {
     const endpoint = String(message?.endpoint || "");
     if (!endpoint) return;
     const alert = this.alerts.get(endpoint);
-    if (alert) this.removeAlert(alert);
+    if (!alert) return;
+    const clientId = String(message?.clientId || "").trim();
+    if (alert.clientId && clientId && alert.clientId !== clientId) return;
+    this.removeAlert(alert);
   }
 
   testAlert(message) {
@@ -2826,6 +2831,8 @@ export class RadarTracker {
     if (!endpoint) return;
     const alert = this.alerts.get(endpoint);
     if (!alert) return;
+    const clientId = String(message?.clientId || "").trim();
+    if (alert.clientId && clientId && alert.clientId !== clientId) return;
     this.sendPushToAlert(alert, {
       title: "Teste de alerta",
       body: "Se você recebeu esta notificação, o push está funcionando.",

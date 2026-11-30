@@ -44,6 +44,25 @@
 
   const GUARD_ROOM_KEY = "guarding_room_id";
   const ROOM_ID = /^\d+-\d+$/;
+  const CLIENT_ID_KEY = "radar:clientId";
+  let memoryClientId = "";
+
+  function getClientId() {
+    try {
+      const stored = String(localStorage.getItem(CLIENT_ID_KEY) || "");
+      if (/^[A-Za-z0-9_-]{8,80}$/.test(stored)) return stored;
+      const id = window.crypto?.randomUUID
+        ? crypto.randomUUID()
+        : `c${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
+      localStorage.setItem(CLIENT_ID_KEY, id);
+      return id;
+    } catch {
+      if (!memoryClientId) {
+        memoryClientId = `c${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
+      }
+      return memoryClientId;
+    }
+  }
 
   function readGuardRoom() {
     try {
@@ -249,7 +268,7 @@
     showStatusCard(true);
     try {
       const response = await fetch(
-        `${HTTP_BASE}/api/bot/status?roomId=${encodeURIComponent(roomId)}`,
+        `${HTTP_BASE}/api/bot/status?roomId=${encodeURIComponent(roomId)}&clientId=${encodeURIComponent(getClientId())}`,
         { cache: "no-store" }
       );
       const json = await response.json().catch(() => null);
@@ -302,12 +321,21 @@
       const response = await fetch(`${HTTP_BASE}/api/bot/join`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ roomId, modo: "guardiao" }),
+        body: JSON.stringify({ roomId, modo: "guardiao", clientId: getClientId() }),
         signal: controller.signal,
       });
       const json = await response.json().catch(() => null);
       if (!response.ok || !json?.ok) {
         if (json?.status) renderStatus(json.status);
+        if (response.status === 409) {
+          try {
+            localStorage.removeItem(GUARD_ROOM_KEY);
+          } catch {
+            /* modo privado */
+          }
+          if (els.roomInput) els.roomInput.value = "";
+          showStatusCard(false);
+        }
         throw new Error(json?.error || `Falha ao entrar (HTTP ${response.status})`);
       }
       renderStatus(json.status);
@@ -353,7 +381,7 @@
       const response = await fetch(`${HTTP_BASE}/api/bot/leave`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ roomId }),
+        body: JSON.stringify({ roomId, clientId: getClientId() }),
       });
       const json = await response.json().catch(() => null);
       if (!response.ok || !json?.ok) throw new Error(json?.error || "Falha ao desconectar.");

@@ -222,6 +222,13 @@ app.get("/api/push/key", (_req, res) => {
 
 const botActionTimes = new Map();
 
+const CLIENT_ID = /^[A-Za-z0-9_-]{8,80}$/;
+
+function readClientId(value) {
+  const id = String(value || "").trim();
+  return CLIENT_ID.test(id) ? id : "";
+}
+
 function allowBotAction(key, intervalMs) {
   const now = Date.now();
   const previous = botActionTimes.get(key) || 0;
@@ -257,8 +264,9 @@ const keepaliveHandler = async (_req, res) => {
 app.get("/api/bot/status", (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const roomId = String(req.query.roomId || "").trim();
-  if (!roomId) {
-    // Sem sala informada, não expõe sala atual, contadores ou assinatura.
+  const clientId = readClientId(req.query.clientId);
+  if (!roomId || !clientId) {
+    // Sem sala e sessao informadas, não expõe sala atual, contadores ou assinatura.
     res.json({ ok: true, visible: false, status: null });
     return;
   }
@@ -266,19 +274,24 @@ app.get("/api/bot/status", (req, res) => {
     res.status(400).json({ ok: false, error: "roomId invalido. Use o formato 123456-1." });
     return;
   }
-  const status = guardianBot.statusForRoom(roomId);
+  const status = guardianBot.statusForRoom(roomId, clientId);
   res.json({ ok: true, visible: Boolean(status), status });
 });
 
 app.post("/api/bot/join", async (req, res) => {
   const roomId = String(req.body?.roomId || "").trim();
   const modo = String(req.body?.modo || "guardiao").trim().toLowerCase();
+  const clientId = readClientId(req.body?.clientId);
   if (!/^\d+-\d+$/.test(roomId)) {
     res.status(400).json({ ok: false, error: "ID de sala invalido. Use o formato 123456-1." });
     return;
   }
   if (modo !== "guardiao") {
     res.status(400).json({ ok: false, error: "Modo invalido. Use modo=guardiao." });
+    return;
+  }
+  if (!clientId) {
+    res.status(400).json({ ok: false, error: "Sessao ausente. Recarregue a pagina." });
     return;
   }
 
@@ -289,11 +302,11 @@ app.post("/api/bot/join", async (req, res) => {
   }
 
   try {
-    const status = await guardianBot.join(roomId, { modo });
+    const status = await guardianBot.join(roomId, { modo, clientId });
     res.json({ ok: true, status });
   } catch (error) {
-    const status = guardianBot.statusForRoom(roomId) || guardianBot.status();
-    const code = status.configured ? 502 : 503;
+    const status = guardianBot.statusForRoom(roomId, clientId);
+    const code = Number(error?.statusCode) || (status?.configured ? 502 : 503);
     res.status(code).json({
       ok: false,
       error: error?.message || "Falha ao entrar na sala.",
@@ -304,11 +317,16 @@ app.post("/api/bot/join", async (req, res) => {
 
 app.post("/api/bot/leave", async (req, res) => {
   const roomId = String(req.body?.roomId || "").trim();
+  const clientId = readClientId(req.body?.clientId);
   if (!/^\d+-\d+$/.test(roomId)) {
     res.status(400).json({
       ok: false,
       error: "roomId obrigatorio no formato 123456-1.",
     });
+    return;
+  }
+  if (!clientId) {
+    res.status(400).json({ ok: false, error: "Sessao ausente. Recarregue a pagina." });
     return;
   }
 
@@ -319,13 +337,13 @@ app.post("/api/bot/leave", async (req, res) => {
   }
 
   try {
-    const status = await guardianBot.leave({ roomId, logout: true });
+    const status = await guardianBot.leave({ roomId, logout: true, clientId });
     res.json({ ok: true, status });
   } catch (error) {
-    res.status(502).json({
+    res.status(Number(error?.statusCode) || 502).json({
       ok: false,
       error: error?.message || "Falha ao desconectar o Guardiao.",
-      status: guardianBot.statusForRoom(roomId) || guardianBot.status(),
+      status: guardianBot.statusForRoom(roomId, clientId),
     });
   }
 });
@@ -375,6 +393,14 @@ app.post("/api/detetive/ativar", async (req, res) => {
     res.status(409).json({
       ok: false,
       error: "Ative o Guardiao nessa sala primeiro.",
+    });
+    return;
+  }
+
+  if (!guardianBot.isRoomOwner(salaDoDono, donoId)) {
+    res.status(409).json({
+      ok: false,
+      error: "Ative o Guardiao nesta sala pelo mesmo navegador antes de usar o Detetive.",
     });
     return;
   }

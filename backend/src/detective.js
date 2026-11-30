@@ -733,10 +733,12 @@ export function initDetective({
     } catch {
       ativos = 0;
     }
+    const roomStats = roomWatcher?.stats() || { active: 0, rooms: [] };
     return {
       ativos,
       watching: watchers.size,
-      roomWatchers: roomWatcher?.stats() || { active: 0, rooms: [] },
+      // Sem detalhes de alvo/sala: /health e publico.
+      roomWatchers: { active: roomStats.active },
     };
   }
 
