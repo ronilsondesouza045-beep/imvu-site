@@ -53,7 +53,7 @@ const PROBE_TIMEOUT_MS = envInt("PROBE_TIMEOUT_MS", 12_000);
 const MULTI_PROBE_MS = envInt("MULTI_PROBE_MS", 120_000);
 // Janela de graca do IMQ no inicio do watch: se nenhum evento de sala chegar
 // nesse tempo, o fallback (friends/relation/lists/scan) e acionado.
-const IMQ_GRACE_MS = envInt("IMQ_GRACE_MS", 10_000);
+const IMQ_GRACE_MS = envInt("IMQ_GRACE_MS", 4_000);
 // Estado "oculto" nao pode ser permanente: a privacidade do alvo pode mudar
 // (Show Current Room) ou a sala pode ficar visivel depois. Recheca a cada 60s.
 const HIDDEN_RETRY_MS = envInt("HIDDEN_RETRY_MS", 60_000);
@@ -819,9 +819,14 @@ export class RadarTracker {
     // alvo e varredura publica (comeca em 2s). O primeiro que achar vence.
     this.emitStatus(track, "loading", "Cruzando catvu, amigos e salas públicas...");
     const publicScanProbe = (async () => {
-      await sleep(2_000);
+      await sleep(1_500);
       if (!this.isActive(track, gen) || track.rooms.size) return Boolean(track.rooms.size);
-      return this.scanAllPublicRooms(track, gen);
+      const fast = this.scanPublicRooms(track, { force: true }).catch(() => false);
+      const full = this.scanAllPublicRooms(track, gen).catch(() => false);
+      return Promise.any([
+        fast.then((ok) => (ok ? true : Promise.reject(new Error("candidatas sem sala")))),
+        full.then((ok) => (ok ? true : Promise.reject(new Error("completa sem sala")))),
+      ]).catch(() => false);
     })().catch(() => false);
     const foundBy = await Promise.any([
       catvuProbe.then((ok) => (ok ? "catvu" : Promise.reject(new Error("catvu sem sala")))),
