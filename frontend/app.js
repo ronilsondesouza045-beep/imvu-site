@@ -47,6 +47,7 @@
     subscription: null,
     nick: "",
     expiresAt: 0,
+    ttlMs: 0,
     registration: null,
     publicKey: "",
     pushEnabled: false,
@@ -331,6 +332,7 @@
       if (state.ws !== socket) return;
       state.connected = false;
       state.ws = null;
+      alerts.boundToBackend = false;
       setConnection("offline");
       scheduleReconnect();
     });
@@ -362,6 +364,7 @@
     alerts.mode = safeStorage.get("radar:alertMode") || "";
     alerts.settings.occupants = safeStorage.get("radar:alertOccupants") === "1";
     alerts.expiresAt = Number(safeStorage.get("radar:alertExpires") || 0) || 0;
+    alerts.ttlMs = Number(safeStorage.get("radar:alertTtl") || 0) || 0;
     alerts.nick = safeStorage.get("radar:alertNick") || "";
     try {
       const parsed = JSON.parse(safeStorage.get("radar:alertLog") || "[]");
@@ -376,6 +379,7 @@
     safeStorage.set("radar:alertMode", alerts.mode || "");
     safeStorage.set("radar:alertOccupants", alerts.settings.occupants ? "1" : "0");
     safeStorage.set("radar:alertExpires", String(alerts.expiresAt || 0));
+    safeStorage.set("radar:alertTtl", String(alerts.ttlMs || 0));
     safeStorage.set("radar:alertNick", alerts.nick || "");
     safeStorage.set("radar:alertLog", JSON.stringify(alerts.log.slice(0, 20)));
   }
@@ -507,10 +511,8 @@
         text = "Navegador sem suporte a notificações";
       } else if (alerts.enabled) {
         kind = "is-active";
-        const left = alertRemainingLabel(alerts.expiresAt);
-        text = `Alertas ativos${left ? ` · ${left} restantes` : ""} · ${
-          alerts.mode === "push" ? "push" : "aba aberta"
-        }`;
+        const total = alerts.ttlMs > 0 ? ` · ${Math.max(1, Math.round(alerts.ttlMs / 3_600_000))}h` : "";
+        text = `Alertas ativos${total} · ${alerts.mode === "push" ? "push" : "aba aberta"}`;
       }
       if (kind) els.alertsStatus.classList.add(kind);
       if (els.alertsStatusText) els.alertsStatusText.textContent = text;
@@ -535,7 +537,7 @@
         const left = alertRemainingLabel(alerts.expiresAt);
         info =
           alerts.mode === "push"
-            ? `Monitorando @${monitored}. Push ${left ? `por ${left}` : "ativo"} — pode fechar o site.`
+            ? `Monitorando @${monitored}. ${left ? `Expira em ${left}` : "Push ativo"} — pode fechar o site.`
             : `Monitorando @${monitored}. Mantenha a aba aberta em segundo plano.`;
       } else if (!state.currentNick) {
         info = "Vigie um nick primeiro e ative os alertas.";
@@ -794,6 +796,7 @@
         alerts.enabled = true;
         alerts.nick = state.currentNick;
         alerts.expiresAt = Date.now() + 24 * 60 * 60 * 1000;
+        alerts.ttlMs = 24 * 60 * 60 * 1000;
         alerts.boundToBackend = false;
         alertsSaveSettings();
         await showLocalNotification(
@@ -844,13 +847,14 @@
     alerts.mode = "";
     alerts.subscription = null;
     alerts.expiresAt = 0;
-    alerts.nick = "";
-    alerts.boundToBackend = false;
-    alerts.busy = false;
-    if (alerts.pendingTimer) {
-      clearTimeout(alerts.pendingTimer);
-      alerts.pendingTimer = null;
-    }
+        alerts.ttlMs = 0;
+        alerts.nick = "";
+        alerts.boundToBackend = false;
+        alerts.busy = false;
+        if (alerts.pendingTimer) {
+          clearTimeout(alerts.pendingTimer);
+          alerts.pendingTimer = null;
+        }
     if (alerts.expiryTimer) {
       clearTimeout(alerts.expiryTimer);
       alerts.expiryTimer = null;
@@ -902,6 +906,7 @@
       alerts.mode = "";
       alerts.subscription = null;
       alerts.expiresAt = 0;
+      alerts.ttlMs = 0;
       alerts.nick = "";
     }
     if (alerts.enabled && alerts.permission === "denied") {
@@ -1147,6 +1152,7 @@
         alertsRender();
         if (
           alerts.enabled &&
+          !alerts.busy &&
           alerts.mode === "push" &&
           alerts.subscription?.endpoint &&
           (!alerts.boundToBackend || alerts.nick !== (message.nick || state.currentNick))
@@ -1349,7 +1355,11 @@
         }
         alerts.enabled = true;
         alerts.mode = message.mode || "push";
-        alerts.expiresAt = Number(message.expiresAt) || 0;
+        const serverAt = Number(message.at) || Date.now();
+        const serverExpiresAt = Number(message.expiresAt) || 0;
+        const ttl = serverExpiresAt > serverAt ? serverExpiresAt - serverAt : 0;
+        alerts.ttlMs = ttl;
+        alerts.expiresAt = ttl > 0 ? Date.now() + ttl : 0;
         alerts.nick = message.nick || state.currentNick;
         alerts.boundToBackend = true;
         alerts.busy = false;
@@ -1371,10 +1381,11 @@
         alerts.mode = "";
         alerts.subscription = null;
         alerts.expiresAt = 0;
+        alerts.ttlMs = 0;
         alerts.nick = "";
         alerts.boundToBackend = false;
         alerts.busy = false;
-        if (alerts.pendingTimer) {
+    if (alerts.pendingTimer) {
           clearTimeout(alerts.pendingTimer);
           alerts.pendingTimer = null;
         }
@@ -1383,11 +1394,18 @@
         break;
 
       case "alert_error":
+        if (message.code === "rate_limit") {
+          // Outra confirmação já está a caminho; não desliga os alertas.
+          alerts.busy = false;
+          alertsRender();
+          break;
+        }
         alerts.busy = false;
         alerts.boundToBackend = false;
         alerts.enabled = false;
         alerts.mode = "";
         alerts.expiresAt = 0;
+        alerts.ttlMs = 0;
         alerts.nick = "";
         if (alerts.pendingTimer) {
           clearTimeout(alerts.pendingTimer);
