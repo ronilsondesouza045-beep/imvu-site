@@ -113,6 +113,7 @@
     alertsStatusText: $("#alertsStatusText"),
     alertsInfo: $("#alertsInfo"),
     alertLog: $("#alertLog"),
+    clearAlertsLogBtn: $("#clearAlertsLogBtn"),
     alertCta: $("#alertCta"),
     alertCtaTitle: $("#alertCtaTitle"),
     alertCtaText: $("#alertCtaText"),
@@ -381,10 +382,29 @@
 
   function alertLogAdd(text) {
     if (!text) return;
-    alerts.log.unshift({ at: Date.now(), text: String(text).slice(0, 160) });
+    const clean = String(text).slice(0, 160);
+    const last = alerts.log[0];
+    if (last && last.text === clean && Date.now() - Number(last.at || 0) < 20_000) {
+      last.at = Date.now();
+      safeStorage.set("radar:alertLog", JSON.stringify(alerts.log));
+      alertLogRender();
+      return;
+    }
+    alerts.log.unshift({ at: Date.now(), text: clean });
     alerts.log = alerts.log.slice(0, 20);
     safeStorage.set("radar:alertLog", JSON.stringify(alerts.log));
     alertLogRender();
+  }
+
+  function alertLogTime(value) {
+    const date = value ? new Date(value) : new Date();
+    if (Number.isNaN(date.getTime())) return timeOf(value);
+    const now = new Date();
+    const time = date.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+    if (date.toDateString() === now.toDateString()) return time;
+    const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    if (date.toDateString() === yesterday.toDateString()) return `ontem ${time}`;
+    return `${date.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })} ${time}`;
   }
 
   function alertLogRender() {
@@ -394,13 +414,14 @@
       els.alertLog.textContent = "Nenhum aviso ainda.";
       return;
     }
-    for (const entry of alerts.log.slice(0, 12)) {
+    for (const entry of alerts.log) {
       const item = document.createElement("div");
       item.className = "alert-log-item";
       const time = document.createElement("span");
       time.className = "alert-log-time";
-      time.textContent = timeOf(entry.at);
+      time.textContent = alertLogTime(entry.at);
       const text = document.createElement("span");
+      text.className = "alert-log-text";
       text.textContent = entry.text;
       item.append(time, text);
       els.alertLog.appendChild(item);
@@ -536,6 +557,7 @@
     alertsRender();
     els.alertsPanel.classList.remove("hidden");
     els.alertsOverlay.classList.remove("hidden");
+    els.alertsPanel.setAttribute("aria-hidden", "false");
     requestAnimationFrame(() => {
       els.alertsPanel.classList.add("is-open");
       els.alertsOverlay.classList.add("is-open");
@@ -547,6 +569,7 @@
     if (!els.alertsPanel || !els.alertsOverlay) return;
     els.alertsPanel.classList.remove("is-open");
     els.alertsOverlay.classList.remove("is-open");
+    els.alertsPanel.setAttribute("aria-hidden", "true");
     document.body.style.overflow = "";
     alerts.closeTimer = setTimeout(() => {
       els.alertsPanel.classList.add("hidden");
@@ -1152,6 +1175,7 @@
         const rooms = normalizeRooms(message);
         const primaryId = String(message.room?.roomId || rooms[0]?.roomId || "");
         const primary = rooms.find((room) => room.roomId === primaryId) || rooms[0] || null;
+        const roomChanged = Boolean(primary?.roomId) && primary.roomId !== previousRoomId;
         if (previousRoomId && primary?.roomId && previousRoomId !== primary.roomId) {
           toast("Mudou de sala", {
             kind: "info",
@@ -1177,11 +1201,9 @@
         } else {
           setStatus("online", primary ? `Na sala ${roomDisplayName(primary)}` : "Na sala");
         }
-        if (primary) {
-          const roomLabel = `${roomDisplayName(primary)}${
-            roomTypeOf(primary) === "PRIVATE" ? " (privada)" : ""
-          }`;
-          alertLogAdd(`Sala: ${roomLabel}`);
+        if (primary && roomChanged) {
+          const roomLabel = roomLogLabel(primary);
+          alertLogAdd(`Agora: ${roomLabel}`);
           maybeLocalNotify(
             "IMVU Radar",
             `${state.target?.displayName || state.target?.username || "Alvo"} • ${roomLabel}`
@@ -1563,6 +1585,14 @@
     if (type === "MY_ROOM") return "My Room";
     if (isPrivate) return `Sala Privada (ID: ${roomId || "?"})`;
     return roomId ? `Sala Pública (ID: ${roomId})` : "-";
+  }
+
+  function roomLogLabel(room) {
+    const label = roomDisplayName(room);
+    if (roomTypeOf(room) === "PRIVATE" && !/privad/i.test(label)) {
+      return `${label} (privada)`;
+    }
+    return label;
   }
 
   function isPublicRoom(room) {
@@ -2010,6 +2040,11 @@
   els.alertCtaClose?.addEventListener("click", () => {
     alerts.ctaDismissedNick = state.currentNick;
     alertsRender();
+  });
+  els.clearAlertsLogBtn?.addEventListener("click", () => {
+    alerts.log = [];
+    safeStorage.set("radar:alertLog", "[]");
+    alertLogRender();
   });
   els.disableAlertsBtn?.addEventListener("click", () => disableAlerts());
   els.testAlertBtn?.addEventListener("click", testAlerts);

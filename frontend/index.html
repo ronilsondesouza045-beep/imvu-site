@@ -487,7 +487,14 @@
     </main>
 
     <div id="alertsOverlay" class="sheet-overlay hidden"></div>
-    <aside id="alertsPanel" class="alerts-panel hidden" aria-hidden="true" aria-label="Alertas">
+    <aside
+      id="alertsPanel"
+      class="alerts-panel hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-hidden="true"
+      aria-label="Alertas"
+    >
       <div class="alerts-head">
         <div>
           <div class="eyebrow-sm">Notificações</div>
@@ -496,38 +503,43 @@
         <button id="closeAlertsBtn" class="panel-close" type="button" aria-label="Fechar">×</button>
       </div>
 
-      <p class="alerts-desc">
-        Receba aviso quando o alvo entrar, sair ou trocar de sala. Com Web Push ativo, o aviso chega
-        mesmo com o site fechado, por até 24h.
-      </p>
+      <div class="alerts-body">
+        <p class="alerts-desc">
+          Receba aviso quando o alvo entrar, sair ou trocar de sala. Com Web Push ativo, o aviso chega
+          mesmo com o site fechado, por até 24h.
+        </p>
 
-      <div id="alertsStatus" class="alerts-status">
-        <span class="alerts-status-dot"></span>
-        <span id="alertsStatusText">Alertas desativados</span>
+        <div id="alertsStatus" class="alerts-status">
+          <span class="alerts-status-dot"></span>
+          <span id="alertsStatusText">Alertas desativados</span>
+        </div>
+
+        <div class="alerts-actions">
+          <button id="enableAlertsBtn" class="btn-primary w-full" type="button">Ativar alertas</button>
+          <button id="testAlertBtn" class="btn-ghost w-full" type="button">Testar notificação</button>
+          <button id="disableAlertsBtn" class="btn-ghost w-full hidden" type="button">Desativar alertas</button>
+        </div>
+
+        <label class="alert-toggle">
+          <input id="alertOccupants" type="checkbox" />
+          <span>Avisar também quando alguém entrar ou sair da sala</span>
+        </label>
+
+        <div id="alertsInfo" class="alerts-info">Vigie um nick primeiro e ative os alertas.</div>
+
+        <div class="alerts-log">
+          <div class="alerts-log-head">
+            <div class="eyebrow-sm">Últimos avisos</div>
+            <button id="clearAlertsLogBtn" class="alerts-log-clear" type="button">Limpar</button>
+          </div>
+          <div id="alertLog" class="alerts-log-list" aria-live="polite">Nenhum aviso ainda.</div>
+        </div>
+
+        <p class="alerts-note">
+          Android/desktop: push pelo navegador. iPhone: instale o site na tela inicial (iOS 16.4+).
+          Alertas duram 24h; se o servidor reiniciar, reative os alertas.
+        </p>
       </div>
-
-      <div class="alerts-actions">
-        <button id="enableAlertsBtn" class="btn-primary w-full" type="button">Ativar alertas</button>
-        <button id="testAlertBtn" class="btn-ghost w-full" type="button">Testar notificação</button>
-        <button id="disableAlertsBtn" class="btn-ghost w-full hidden" type="button">Desativar alertas</button>
-      </div>
-
-      <label class="alert-toggle">
-        <input id="alertOccupants" type="checkbox" />
-        <span>Avisar também quando alguém entrar ou sair da sala</span>
-      </label>
-
-      <div id="alertsInfo" class="alerts-info">Vigie um nick primeiro e ative os alertas.</div>
-
-      <div class="alerts-log">
-        <div class="eyebrow-sm">Últimos avisos</div>
-        <div id="alertLog" class="alerts-log-list">Nenhum aviso ainda.</div>
-      </div>
-
-      <p class="alerts-note">
-        Android/desktop: push pelo navegador. iPhone: instale o site na tela inicial (iOS 16.4+).
-        Alertas duram 24h; se o servidor reiniciar, reative os alertas.
-      </p>
     </aside>
 
     <div
