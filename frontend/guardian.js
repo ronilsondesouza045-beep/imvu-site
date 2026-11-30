@@ -265,7 +265,6 @@
       return null;
     }
 
-    showStatusCard(true);
     try {
       const response = await fetch(
         `${HTTP_BASE}/api/bot/status?roomId=${encodeURIComponent(roomId)}&clientId=${encodeURIComponent(getClientId())}`,
@@ -277,12 +276,19 @@
       }
       if (json.visible !== true || !json.status) {
         showStatusCard(false);
+        try {
+          localStorage.removeItem(GUARD_ROOM_KEY);
+        } catch {
+          /* modo privado */
+        }
+        if (els.roomInput) els.roomInput.value = "";
         return null;
       }
       renderStatus(json.status);
       return json.status;
     } catch (error) {
       if (!silent) {
+        showStatusCard(true);
         setStatus("error", "Backend offline");
         showError(`Não foi possível falar com o backend: ${error?.message || error}`);
       }
