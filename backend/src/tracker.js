@@ -2972,7 +2972,13 @@ export class RadarTracker {
 
   stats() {
     let watchers = 0;
-    for (const track of this.tracks.values()) watchers += track.watchers.size;
+    for (const track of this.tracks.values()) {
+      for (const client of track.watchers) {
+        // Watches internos (ex.: busca persistente do bot) nao ocupam
+        // as vagas de MAX_WATCHERS do site.
+        if (!client.internal) watchers += 1;
+      }
+    }
     return {
       loggedIn: this.api.loggedIn,
       imqReady: this.imq.ready,

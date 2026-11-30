@@ -3007,4 +3007,13 @@
   setInterval(() => {
     if (state.watching && state.catalog.length) catalogRender();
   }, 30_000);
+
+  // Reenvia o watch enquanto o alvo não tem sala. É o equivalente a
+  // apertar "Vigiar" de novo: o tracker reexecuta cache/IMQ/API/Catvu
+  // e às vezes encontra na hora.
+  setInterval(() => {
+    if (!state.watching || !state.currentNick || !state.connected) return;
+    if (state.room?.roomId) return;
+    wsSend({ type: "watch", nick: state.currentNick });
+  }, 60_000);
 })();

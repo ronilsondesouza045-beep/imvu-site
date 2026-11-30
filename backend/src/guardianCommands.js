@@ -178,6 +178,10 @@ const LOCATE_MAX_MS = Math.max(
   10 * 60_000,
   Number(process.env.LOCATE_MAX_MS) || 24 * 60 * 60_000
 );
+const LOCATE_REWATCH_MS = Math.max(
+  30_000,
+  Number(process.env.LOCATE_REWATCH_MS) || 60_000
+);
 const MAX_LOCATE_JOBS_PER_ROOM = 5;
 const locateJobs = new Map();
 
@@ -435,21 +439,34 @@ function chaveLocalizacao(roomId, profile, nick) {
   return `${roomId}:${alvo}`;
 }
 
+function encerrarJob(job) {
+  if (!job) return;
+  job.cancelled = true;
+  if (job.timer) clearTimeout(job.timer);
+  if (job.watchClient) {
+    try {
+      tracker?.unwatch?.(job.watchClient, { silent: true });
+    } catch {
+      /* ignora */
+    }
+    job.watchClient = null;
+  }
+  locateJobs.delete(job.key);
+}
+
 function cancelarLocalizacao(roomId, cid, nick) {
   const alvoCid = String(cid || "");
   const alvoNick = normalizar(nick);
   let cancelled = false;
 
-  for (const [key, job] of locateJobs) {
+  for (const job of [...locateJobs.values()]) {
     if (job.roomId !== roomId) continue;
     const jobCid = String(job.profile?.cid || "");
     if (
       (alvoCid && jobCid === alvoCid) ||
       (alvoNick && normalizar(job.nick) === alvoNick)
     ) {
-      job.cancelled = true;
-      if (job.timer) clearTimeout(job.timer);
-      locateJobs.delete(key);
+      encerrarJob(job);
       cancelled = true;
     }
   }
@@ -475,21 +492,84 @@ function iniciarBuscaLocalizacao({ roomId, nick, profile }) {
   }
 
   const job = {
+    key,
     roomId,
     nick,
     profile: profile || { username: nick },
     expiresAt: Date.now() + LOCATE_MAX_MS,
     nextApiAt: Date.now() + LOCATE_API_INTERVAL_MS,
+    nextRewatchAt: Date.now() + LOCATE_REWATCH_MS,
     timer: null,
+    watchClient: null,
     cancelled: false,
   };
   locateJobs.set(key, job);
 
-  const finalizar = () => {
-    job.cancelled = true;
-    if (job.timer) clearTimeout(job.timer);
-    locateJobs.delete(key);
+  const finalizar = () => encerrarJob(job);
+
+  const avisarAchado = async (room, occupants) => {
+    if (job.cancelled) return;
+    finalizar();
+    recordVisit({
+      cid: job.profile?.cid || "",
+      nick: job.nick,
+      room,
+    });
+    await guardianBot
+      .sendToRoom(
+        roomId,
+        `✅ Achei ${job.nick}! Está em ${descreverSala(room, occupants)}.`
+      )
+      .catch(() => {});
   };
+
+  // Espelha o botao "Vigiar" do site: cria um watch real no tracker para
+  // o alvo. O tracker usa IMQ + cache + varredura de salas + Catvu e
+  // entrega type:"room" quando encontra. Assim o !localizar nao depende
+  // so do indice de 3 em 3 minutos nem precisa de novo clique manual.
+  const watchClient = {
+    id: `locate-${roomId}-${Date.now().toString(36)}`,
+    internal: true,
+    track: null,
+    watchGen: 0,
+    lastWatchAt: 0,
+    lastAlertAt: 0,
+    cinemaRooms: new Set(),
+    send(payload) {
+      if (payload?.type !== "room" || !payload.room?.roomId) return;
+      if (job.cancelled) return;
+      const room = {
+        roomId: String(payload.room.roomId),
+        name: payload.room.name || payload.room.roomId,
+        privacy: payload.room.privacy || "",
+        is_public: payload.room.is_public,
+      };
+      const occupants =
+        Array.isArray(payload.occupants) && payload.occupants.length
+          ? payload.occupants
+          : typeof tracker?.occupantList === "function"
+            ? tracker.occupantList(watchClient.track)
+            : [];
+      void avisarAchado(room, occupants);
+    },
+  };
+  job.watchClient = watchClient;
+
+  Promise.resolve(tracker?.watch?.(watchClient, nick))
+    .catch((error) => {
+      log.warn(
+        `[commands] watch de ${nick} falhou: ${error?.message || error}`
+      );
+    })
+    .finally(() => {
+      if (job.cancelled) {
+        try {
+          tracker?.unwatch?.(watchClient, { silent: true });
+        } catch {
+          /* ignora */
+        }
+      }
+    });
 
   const tick = async () => {
     job.timer = null;
@@ -510,6 +590,27 @@ function iniciarBuscaLocalizacao({ roomId, nick, profile }) {
         )
         .catch(() => {});
       return;
+    }
+
+    // "Aperta Vigiar" de novo: reexecuta a cascata do tracker se ainda
+    // nao ha sala. Mesmo efeito de clicar no botao Vigiar do site.
+    if (job.watchClient && Date.now() >= job.nextRewatchAt) {
+      job.nextRewatchAt = Date.now() + LOCATE_REWATCH_MS;
+      Promise.resolve(tracker?.watch?.(job.watchClient, job.nick))
+        .catch((error) => {
+          log.warn(
+            `[commands] rewatch de ${job.nick} falhou: ${error?.message || error}`
+          );
+        })
+        .finally(() => {
+          if (job.cancelled) {
+            try {
+              tracker?.unwatch?.(watchClient, { silent: true });
+            } catch {
+              /* ignora */
+            }
+          }
+        });
     }
 
     let encontrado = null;
@@ -545,21 +646,7 @@ function iniciarBuscaLocalizacao({ roomId, nick, profile }) {
     }
 
     if (encontrado?.room?.roomId) {
-      finalizar();
-      recordVisit({
-        cid: job.profile?.cid || "",
-        nick: job.nick,
-        room: encontrado.room,
-      });
-      await guardianBot
-        .sendToRoom(
-          roomId,
-          `✅ Achei ${job.nick}! Está em ${descreverSala(
-            encontrado.room,
-            encontrado.occupants
-          )}.`
-        )
-        .catch(() => {});
+      await avisarAchado(encontrado.room, encontrado.occupants);
       return;
     }
 
@@ -1177,5 +1264,6 @@ export {
   recordTrackedRoom,
   descreverSala,
   roomLink,
+  iniciarBuscaLocalizacao,
   stats,
 };
