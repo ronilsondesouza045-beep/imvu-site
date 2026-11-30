@@ -80,7 +80,7 @@ const PRESENCE_TRUST_MS = envInt("PRESENCE_TRUST_MS", 10 * 60_000);
 // Evita reabrir a sala que o alvo acabou de sair via evento left.
 const LEFT_ROOM_GRACE_MS = envInt("LEFT_ROOM_GRACE_MS", 15_000);
 const RATE_LIMIT_BACKOFF_MS = envInt("RATE_LIMIT_BACKOFF_MS", 30_000);
-const ALERT_TTL_MS = envInt("ALERT_TTL_MS", 2 * 60 * 60 * 1000);
+const ALERT_TTL_MS = envInt("ALERT_TTL_MS", 24 * 60 * 60 * 1000);
 const MAX_ALERTS = envInt("MAX_ALERTS", 30);
 const now = () => Date.now();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

@@ -1936,6 +1936,117 @@ kbd {
   line-height: 1.5;
 }
 
+/* barra de ativação de push no celular */
+.alert-cta {
+  position: fixed;
+  right: 10px;
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  left: 10px;
+  z-index: 80;
+  display: none;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 12px;
+  border: 1px solid rgba(167, 139, 250, 0.42);
+  border-radius: 16px;
+  background:
+    radial-gradient(120% 170% at 0% 0%, rgba(139, 92, 246, 0.34), transparent 58%),
+    linear-gradient(150deg, #17142b, #0b0b14);
+  box-shadow:
+    0 22px 60px -22px rgba(0, 0, 0, 0.95),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  animation: alert-cta-in 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@media (max-width: 640px) {
+  .alert-cta.is-visible {
+    display: flex;
+  }
+}
+
+body[data-view="guardian"] .alert-cta,
+body[data-view="look"] .alert-cta {
+  display: none !important;
+}
+
+@keyframes alert-cta-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.alert-cta-bell {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  flex: none;
+  place-items: center;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #7c3aed, #a855f7);
+  box-shadow:
+    0 10px 24px -10px rgba(124, 58, 237, 0.95),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  font-size: 17px;
+}
+
+.alert-cta-copy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.alert-cta-copy strong {
+  overflow: hidden;
+  color: #f5f3ff;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.alert-cta-copy span {
+  color: #a7a1c4;
+  font-size: 10px;
+  line-height: 1.35;
+}
+
+.alert-cta-btn {
+  flex: none;
+  padding: 9px 11px;
+  border-radius: 10px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.alert-cta-close {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  place-items: center;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #7b84a0;
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.alert-cta-close:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: #fff;
+}
+
 /* ---------------- mobile compacto ---------------- */
 
 @media (max-width: 640px) {

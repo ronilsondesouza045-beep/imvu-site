@@ -497,7 +497,7 @@
 
       <p class="alerts-desc">
         Receba aviso quando o alvo entrar, sair ou trocar de sala. Com Web Push ativo, o aviso chega
-        mesmo se você fechar esta aba.
+        mesmo com o site fechado, por até 24h.
       </p>
 
       <div id="alertsStatus" class="alerts-status">
@@ -525,9 +525,25 @@
 
       <p class="alerts-note">
         Android/desktop: push pelo navegador. iPhone: instale o site na tela inicial (iOS 16.4+).
-        Se o servidor reiniciar, reative os alertas.
+        Alertas duram 24h; se o servidor reiniciar, reative os alertas.
       </p>
     </aside>
+
+    <div
+      id="alertCta"
+      class="alert-cta hidden"
+      role="dialog"
+      aria-live="polite"
+      aria-label="Ativar alertas no celular"
+    >
+      <span class="alert-cta-bell" aria-hidden="true">🔔</span>
+      <div class="alert-cta-copy">
+        <strong id="alertCtaTitle">Receba avisos no celular</strong>
+        <span id="alertCtaText">Push por 24h, mesmo com o site fechado.</span>
+      </div>
+      <button id="alertCtaBtn" class="btn-primary alert-cta-btn" type="button">Ativar</button>
+      <button id="alertCtaClose" class="alert-cta-close" type="button" aria-label="Agora não">×</button>
+    </div>
 
     <div id="profileOverlay" class="profile-overlay hidden" aria-hidden="true"></div>
     <section

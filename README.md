@@ -158,7 +158,7 @@ TAVILY_API_KEY=sua_chave_tavily
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | chaves Web Push (gere com `npx web-push generate-vapid-keys --json`) |
 | `VAPID_SUBJECT` | contato do VAPID, ex. `mailto:seu@email` |
 | `PUBLIC_SITE_URL` | URL pública do frontend usada no clique da notificação (padrão: `https://ronilsondesouza045-beep.github.io/imvu-site`). O antigo `SITE_URL` ainda é lido como fallback. |
-| `ALERT_TTL_MS` | quanto tempo um alerta push fica ativo (padrão 2h) |
+| `ALERT_TTL_MS` | quanto tempo um alerta push fica ativo (padrão 24h) |
 | `MAX_ALERTS` | limite de assinaturas push simultâneas (padrão 30) |
 | `TARGET_ROOM_SCAN` | quantas filas `chat-<cid>-1..N` assinar (1–800) |
 | `OWN_ROOM_SCAN` | quantas salas próprias do alvo varrer no sync inicial (padrão 120) |
@@ -265,7 +265,7 @@ O tutorial da aba Ajuda mostra o caminho em Desktop/Web, Classic e Mobile. Para 
 O sino no header abre o painel **Alertas**:
 
 1. **Ativar alertas** pede permissão de notificação, registra o `sw.js`, assina o Web Push com a chave VAPID e envia `alert_start` pelo WebSocket.
-2. O backend mantém o rastreio do nick mesmo quando a aba fecha. O alerta dura `ALERT_TTL_MS` (padrão 2 horas) e pode ser desativado no painel.
+2. O backend mantém o rastreio do nick mesmo quando a aba fecha. O alerta dura `ALERT_TTL_MS` (padrão 24 horas) e pode ser desativado no painel.
 3. Notificações padrão:
    - alvo entrou, saiu ou trocou de sala;
    - sala atual no momento em que o alerta é ativado.
@@ -278,7 +278,7 @@ O backend guarda as assinaturas em memória. Se o backend reiniciar, reative os 
 
 ### Mobile
 
-Abaixo de 640px o site muda para um layout compacto: hero curto, cards de alvo/sala lado a lado, ocupantes em 3 colunas e painel de alertas como bottom sheet. Tudo cabe na tela do celular sem precisar descer para ver sala e ocupantes.
+Abaixo de 640px o site muda para um layout compacto: hero curto, cards de alvo/sala lado a lado, ocupantes em 3 colunas e painel de alertas como bottom sheet. Tudo cabe na tela do celular sem precisar descer para ver sala e ocupantes. Ao clicar em **Vigiar**, uma barra fixa oferece ativar o push 24h em um toque, já personalizada com o nick monitorado.
 
 ### Guardião de Sala (bot de companhia)
 

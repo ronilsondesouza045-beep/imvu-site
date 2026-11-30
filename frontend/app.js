@@ -55,6 +55,7 @@
     pendingTimer: null,
     expiryTimer: null,
     closeTimer: null,
+    ctaDismissedNick: "",
     log: [],
   };
 
@@ -111,6 +112,11 @@
     alertsStatusText: $("#alertsStatusText"),
     alertsInfo: $("#alertsInfo"),
     alertLog: $("#alertLog"),
+    alertCta: $("#alertCta"),
+    alertCtaTitle: $("#alertCtaTitle"),
+    alertCtaText: $("#alertCtaText"),
+    alertCtaBtn: $("#alertCtaBtn"),
+    alertCtaClose: $("#alertCtaClose"),
     profileOverlay: $("#profileOverlay"),
     profileModal: $("#profileModal"),
     profileCloseBtn: $("#profileCloseBtn"),
@@ -377,6 +383,42 @@
     }
   }
 
+  function alertRemainingLabel(expiresAt) {
+    const ms = Number(expiresAt || 0) - Date.now();
+    if (!Number.isFinite(ms) || ms <= 0) return "";
+    const hours = Math.floor(ms / 3_600_000);
+    if (hours >= 1) return `${hours}h`;
+    return `${Math.max(1, Math.floor(ms / 60_000))}min`;
+  }
+
+  function renderAlertsCta() {
+    const cta = els.alertCta;
+    if (!cta) return;
+    const view = document.body.dataset.view || "radar";
+    const supported = typeof Notification !== "undefined" && alerts.permission !== "denied";
+    const visible =
+      supported &&
+      view === "radar" &&
+      state.watching &&
+      Boolean(state.currentNick) &&
+      !alerts.enabled &&
+      alerts.ctaDismissedNick !== state.currentNick;
+    cta.classList.toggle("hidden", !visible);
+    cta.classList.toggle("is-visible", visible);
+    if (!visible) return;
+    const name = state.target?.displayName || state.target?.username || state.currentNick;
+    if (els.alertCtaTitle) els.alertCtaTitle.textContent = `Avisos de ${name} no celular`;
+    if (els.alertCtaText) {
+      els.alertCtaText.textContent = alerts.pushEnabled
+        ? "Ative o push por 24h — mesmo com o site fechado."
+        : "Ative os alertas para não perder a próxima sala.";
+    }
+    if (els.alertCtaBtn) {
+      els.alertCtaBtn.disabled = alerts.busy;
+      els.alertCtaBtn.textContent = alerts.busy ? "Ativando..." : "Ativar";
+    }
+  }
+
   function scheduleAlertExpiry() {
     if (alerts.expiryTimer) {
       clearTimeout(alerts.expiryTimer);
@@ -420,8 +462,10 @@
         text = "Navegador sem suporte a notificações";
       } else if (alerts.enabled) {
         kind = "is-active";
-        const expiry = alerts.expiresAt ? ` até ${timeOf(alerts.expiresAt)}` : "";
-        text = `Alertas ativos${expiry} · ${alerts.mode === "push" ? "push" : "aba aberta"}`;
+        const left = alertRemainingLabel(alerts.expiresAt);
+        text = `Alertas ativos${left ? ` · ${left} restantes` : ""} · ${
+          alerts.mode === "push" ? "push" : "aba aberta"
+        }`;
       }
       if (kind) els.alertsStatus.classList.add(kind);
       if (els.alertsStatusText) els.alertsStatusText.textContent = text;
@@ -443,9 +487,10 @@
         info = "Preparando a assinatura push. Pode levar até 30s...";
       } else if (alerts.enabled) {
         const monitored = alerts.nick || state.currentNick || "nick";
+        const left = alertRemainingLabel(alerts.expiresAt);
         info =
           alerts.mode === "push"
-            ? `Monitorando @${monitored}. Pode fechar o site: o push continua.`
+            ? `Monitorando @${monitored}. Push ${left ? `por ${left}` : "ativo"} — pode fechar o site.`
             : `Monitorando @${monitored}. Mantenha a aba aberta em segundo plano.`;
       } else if (!state.currentNick) {
         info = "Vigie um nick primeiro e ative os alertas.";
@@ -458,6 +503,7 @@
     }
 
     alertLogRender();
+    renderAlertsCta();
   }
 
   function alertsOpen() {
@@ -699,7 +745,7 @@
         alerts.mode = "local";
         alerts.enabled = true;
         alerts.nick = state.currentNick;
-        alerts.expiresAt = Date.now() + 2 * 60 * 60 * 1000;
+        alerts.expiresAt = Date.now() + 24 * 60 * 60 * 1000;
         alerts.boundToBackend = false;
         alertsSaveSettings();
         await showLocalNotification(
@@ -1227,6 +1273,7 @@
         if (["capacity", "nick_not_found", "invalid_nick", "login_failed", "rate_limit"].includes(message.code)) {
           state.watching = false;
           els.stopBtn?.classList.add("hidden");
+          alertsRender();
         }
         if (els.watchBtn) {
           els.watchBtn.disabled = false;
@@ -1256,7 +1303,9 @@
         alertsRender();
         toast("Alertas ativados", {
           kind: "success",
-          detail: alerts.expiresAt ? `Até ${timeOf(alerts.expiresAt)}` : "",
+          detail: alerts.expiresAt
+            ? `Push ativo por ${alertRemainingLabel(alerts.expiresAt) || "24h"}`
+            : "",
         });
         alertLogAdd(`Alertas ativos para @${alerts.nick}`);
         break;
@@ -1877,6 +1926,7 @@
     state.passive = false;
     state.passiveMessage = "";
     state.watching = true;
+    alerts.ctaDismissedNick = "";
     safeStorage.set("radar:nick", nick);
     resetForWatch(nick);
 
@@ -1923,6 +1973,11 @@
     alertsClose();
   });
   els.enableAlertsBtn?.addEventListener("click", enableAlerts);
+  els.alertCtaBtn?.addEventListener("click", enableAlerts);
+  els.alertCtaClose?.addEventListener("click", () => {
+    alerts.ctaDismissedNick = state.currentNick;
+    alertsRender();
+  });
   els.disableAlertsBtn?.addEventListener("click", () => disableAlerts());
   els.testAlertBtn?.addEventListener("click", testAlerts);
   els.alertOccupants?.addEventListener("change", () => {
