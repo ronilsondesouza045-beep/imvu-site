@@ -277,6 +277,22 @@ export class RadarTracker {
       return;
     }
 
+    // Re-vigiar o mesmo nick enquanto a busca esta em andamento nao pode
+    // matar o track nem reiniciar o sync. So reusa e reenvia o estado atual.
+    const currentTrack = client.track;
+    const currentNick = String(
+      currentTrack?.nick || currentTrack?.profile?.username || ""
+    ).toLowerCase();
+    if (currentTrack && currentNick && currentNick === nick.toLowerCase()) {
+      client.watchGen = (client.watchGen || 0) + 1;
+      currentTrack.watchers.add(client);
+      this.sendCurrent(client, currentTrack);
+      if (!currentTrack.room && !currentTrack.rooms.size) {
+        this.startSync(currentTrack);
+      }
+      return;
+    }
+
     this.unwatch(client, { silent: true });
     const gen = (client.watchGen || 0) + 1;
     client.watchGen = gen;
@@ -364,6 +380,7 @@ export class RadarTracker {
       myRoomStreak: 0,
       ownRoomPromise: null,
       backgroundDiscoveryPromise: null,
+      initialSyncPromise: null,
       probeInFlight: null,
       pendingRoomLoads: new Map(),
       refreshTimers: new Map(),
@@ -697,14 +714,21 @@ export class RadarTracker {
   // ---------------- sync inicial ----------------
 
   startSync(track) {
+    if (track.initialSyncPromise) return track.initialSyncPromise;
     const gen = track.gen + 1;
     track.gen = gen;
     this.emitStatus(track, "loading", "Procurando sala atual...");
-    this.initialSync(track, gen).catch((error) => {
-      if (!this.isActive(track, gen)) return;
-      this.log.warn(`[tracker] sync(${track.nick}) falhou: ${error?.message || error}`);
-      this.emitStatus(track, "offline", "Nao foi possivel ler a sala agora. Monitorando...");
-    });
+    const promise = this.initialSync(track, gen)
+      .catch((error) => {
+        if (!this.isActive(track, gen)) return;
+        this.log.warn(`[tracker] sync(${track.nick}) falhou: ${error?.message || error}`);
+        this.emitStatus(track, "offline", "Nao foi possivel ler a sala agora. Monitorando...");
+      })
+      .finally(() => {
+        if (track.initialSyncPromise === promise) track.initialSyncPromise = null;
+      });
+    track.initialSyncPromise = promise;
+    return promise;
   }
 
   async initialSync(track, gen) {
@@ -791,33 +815,27 @@ export class RadarTracker {
     }
     if (!active()) return;
 
-    // Tier 2: catvu pelo nick. Espera o resultado que ja esta em voo.
-    this.emitStatus(track, "loading", "Consultando catvu pelo nick...");
-    if (await catvuProbe) {
-      this.scheduleBackgroundDiscovery(track, gen);
-      return;
-    }
+    // Tier 2 em paralelo: catvu (pode levar dezenas de segundos), amigos do
+    // alvo e varredura publica (comeca em 2s). O primeiro que achar vence.
+    this.emitStatus(track, "loading", "Cruzando catvu, amigos e salas públicas...");
+    const publicScanProbe = (async () => {
+      await sleep(2_000);
+      if (!this.isActive(track, gen) || track.rooms.size) return Boolean(track.rooms.size);
+      return this.scanAllPublicRooms(track, gen);
+    })().catch(() => false);
+    const foundBy = await Promise.any([
+      catvuProbe.then((ok) => (ok ? "catvu" : Promise.reject(new Error("catvu sem sala")))),
+      friendProbe.then((ok) => (ok ? "amigos" : Promise.reject(new Error("amigos sem sala")))),
+      publicScanProbe.then((ok) => (ok ? "publica" : Promise.reject(new Error("publica sem sala")))),
+    ]).catch(() => "");
     if (!active()) return;
-    if (track.rooms.size) {
+    if (foundBy || track.rooms.size) {
+      if (foundBy) {
+        this.log.info(`[tracker] ${track.nick}: sala achada na busca paralela (${foundBy})`);
+      }
       this.scheduleBackgroundDiscovery(track, gen);
       return;
     }
-
-    // Amigos do alvo: sala publica de um amigo/evento.
-    this.emitStatus(track, "loading", "Cruzando salas dos amigos do alvo...");
-    if (await friendProbe) {
-      this.scheduleBackgroundDiscovery(track, gen);
-      return;
-    }
-    if (!active()) return;
-
-    // Tier 4: lista completa de públicas, 15 rosters simultâneos e 15s.
-    this.emitStatus(track, "loading", "Varrendo todas as salas públicas...");
-    if (await this.scanAllPublicRooms(track, gen)) {
-      this.scheduleBackgroundDiscovery(track, gen);
-      return;
-    }
-    if (!active()) return;
 
     // Plano C: grafo social dos amigos online. Último recurso antes da
     // armadilha IMQ; tem deadline rígido para não prender o frontend.

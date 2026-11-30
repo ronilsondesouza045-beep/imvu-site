@@ -693,7 +693,10 @@ wss.on("connection", (ws, req) => {
           return;
         }
         const current = tracker.stats();
-        const alreadyWatching = client.track && client.track.nick === nick;
+        const alreadyWatching = Boolean(
+          client.track &&
+            String(client.track.nick || "").toLowerCase() === nick.toLowerCase()
+        );
         if (!alreadyWatching && current.watchers >= MAX_WATCHERS) {
           client.send({
             type: "error",
@@ -703,7 +706,7 @@ wss.on("connection", (ws, req) => {
           return;
         }
         const at = Date.now();
-        if (at - client.lastWatchAt < 1_200) {
+        if (!alreadyWatching && at - client.lastWatchAt < 1_200) {
           client.send({ type: "error", code: "rate_limit", message: "Aguarde um instante antes de vigiar outro nick." });
           return;
         }

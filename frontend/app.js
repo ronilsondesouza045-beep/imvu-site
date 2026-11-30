@@ -1331,7 +1331,7 @@
         setStatus("error", message.message || "Erro no rastreamento");
         renderRoomsState();
         toast(message.message || "Erro no rastreamento", { kind: "danger", detail: message.code || "" });
-        if (["capacity", "nick_not_found", "invalid_nick", "login_failed", "rate_limit"].includes(message.code)) {
+        if (["capacity", "nick_not_found", "invalid_nick", "login_failed"].includes(message.code)) {
           state.watching = false;
           els.stopBtn?.classList.add("hidden");
           alertsRender();
