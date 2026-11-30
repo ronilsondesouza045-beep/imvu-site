@@ -18,6 +18,11 @@ import {
 import { sendPush, pushAvailable } from "./push.js";
 import { SITE_URL } from "./site.js";
 import { lookupRoomIndex } from "./roomIndex.js";
+import {
+  getRoomCache,
+  upsertRoomCache,
+  ROOM_CACHE_TTL_MS,
+} from "./roomCache.js";
 
 const envInt = (name, fallback) => {
   const value = Number(process.env[name]);
@@ -288,7 +293,7 @@ export class RadarTracker {
       currentTrack.watchers.add(client);
       this.sendCurrent(client, currentTrack);
       if (!currentTrack.room && !currentTrack.rooms.size) {
-        this.startSync(currentTrack);
+        if (!this.applyCachedRoom(currentTrack)) this.startSync(currentTrack);
       }
       return;
     }
@@ -338,7 +343,9 @@ export class RadarTracker {
       this.log.info(`[IMQ] ${profile.username} (${profile.cid}): assinando chat-${profile.cid}-* + presence`);
       this.imq.addTarget(profile.cid);
       this.startTimers(track);
-      this.startSync(track);
+      if (!this.applyCachedRoom(track, profile.username || nick)) {
+        this.startSync(track);
+      }
     } else {
       client.track = track;
       client.watchGen = gen;
@@ -346,9 +353,9 @@ export class RadarTracker {
       this.sendCurrent(client, track);
       // Track sem sala pode estar em rastreamento passivo/esperando o timer
       // de 120s. Um novo "Vigiar" precisa rodar a cascata agora, nao reusar
-      // um estado passivo antigo.
+      // um estado passivo antigo. Tier 0: cache antes da cascata.
       if (!track.room && !track.rooms.size) {
-        this.startSync(track);
+        if (!this.applyCachedRoom(track)) this.startSync(track);
       }
     }
   }
@@ -666,6 +673,34 @@ export class RadarTracker {
       client.send(this.roomMessage(track));
     }
     client.send(this.statusMessage(track));
+  }
+
+  /**
+   * Tier 0: tenta responder com a ultima sala vista no cache (5 min).
+   * O setRoom publica o card de forma sincrona antes de enriquecer com
+   * metadata/roster, entao a resposta e imediata. O IMQ e os timers do
+   * track continuam ativos para corrigir qualquer cache velho.
+   */
+  applyCachedRoom(track, nick = track.nick) {
+    if (!track || track.room || track.rooms.size) return false;
+    const cached = getRoomCache(nick || track.nick, ROOM_CACHE_TTL_MS);
+    const rid = String(cached?.room_id || "");
+    if (!cached || !/^\d+-\d+$/.test(rid)) return false;
+    this.log.info(
+      `[cache] ${track.nick}: sala ${rid}${cached.room_name ? ` (${cached.room_name})` : ""} instantanea`
+    );
+    this.setRoom(track, rid, {
+      via: "cache",
+      hint: {
+        name: cached.room_name || "",
+        privacy: "public",
+        source: "cache",
+      },
+      gen: track.gen,
+    }).catch((error) => {
+      this.log.warn(`[cache] ${track.nick}: setRoom falhou: ${error?.message || error}`);
+    });
+    return true;
   }
 
   emitStatus(track, state, message) {
@@ -1763,6 +1798,14 @@ export class RadarTracker {
     if (existing) {
       existing.lastSeenAt = now();
       existing.detectedBy = via;
+      if (existing.room.privacy !== "private" && !id.endsWith("-1") && via !== "cache") {
+        upsertRoomCache({
+          cid: track.cid,
+          nick: track.profile?.username || track.nick,
+          roomId: id,
+          roomName: existing.room.name || id,
+        });
+      }
       this.applyCurrentRoom(track, id, {
         source,
         isPrivate:
@@ -1806,11 +1849,14 @@ export class RadarTracker {
       webLink: `https://www.imvu.com/next/chat/room-${id}/`,
       error: "",
       message: "",
-      source: String(hint?.source || "").startsWith("social_graph")
-        ? hint.source
-        : hint
-          ? "catvu"
-          : "imvu",
+      source: hint?.source === "cache"
+        ? "cache"
+        : String(hint?.source || "").startsWith("social_graph")
+          ? hint.source
+          : hint
+            ? "catvu"
+            : "imvu",
+      speed: via === "cache" ? "instant" : "",
     };
 
     this.applyCurrentRoom(track, id, {
@@ -1849,6 +1895,14 @@ export class RadarTracker {
     this.broadcast(track, this.roomMessage(track));
     this.broadcast(track, this.statusMessage(track, "online", track.statusMsg));
     this.log.info(`[tracker] ${track.nick} -> ${fallbackRoom.name || id} (${id}) via ${via}`);
+    if (initialPrivacy === "public" && via !== "cache") {
+      upsertRoomCache({
+        cid: track.cid,
+        nick: track.profile?.username || track.nick,
+        roomId: id,
+        roomName: fallbackRoom.name || id,
+      });
+    }
     this.captureLookHistory(track);
 
     // Sala privada ja nasce com snapshot/SSE. Nao espera roomInfo/web meta

@@ -18,6 +18,13 @@ import {
 import { initTelegramBot } from "./src/telegramBot.js";
 import { CinemaService } from "./src/cinema.js";
 import { startRoomIndexWorker } from "./src/roomIndex.js";
+import { initCrawler } from "./src/crawler.js";
+import {
+  getRoomCache,
+  roomCacheDb,
+  closeRoomCache,
+  ROOM_CACHE_TTL_MS,
+} from "./src/roomCache.js";
 import { SITE_URL } from "./src/site.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -80,6 +87,11 @@ const cinema = new CinemaService({ tracker, log });
 // busca por nick em um SELECT no SQLite.
 const roomIndex = startRoomIndexWorker({ tracker, log });
 
+// Crawler + Cache (Tier 0). Desligado por padrao; ligue com
+// ENABLE_CRAWLER=true. O tracker tambem alimenta o cache on-demand.
+const crawler = initCrawler({ guardianBot, tracker, db: roomCacheDb, log });
+if (crawler.enabled) crawler.start();
+
 const app = express();
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
@@ -122,6 +134,7 @@ app.get("/health", (_req, res) => {
       lastError: guardianBot.lastError,
     },
     roomIndex: roomIndex.stats(),
+    crawler: crawler.stats(),
     now: Date.now(),
   });
 });
@@ -276,6 +289,116 @@ app.get("/api/bot/status", (req, res) => {
   }
   const status = guardianBot.statusForRoom(roomId, clientId);
   res.json({ ok: true, visible: Boolean(status), status });
+});
+
+/**
+ * Localizacao on-demand para clientes REST. O caminho real do site e o
+ * WebSocket `watch`, que tambem usa o Tier 0. Aqui o cache responde na hora;
+ * sem cache, um cliente fake do tracker roda o fluxo normal por ate `wait` ms.
+ */
+function locateOnDemand(nick, timeoutMs) {
+  return new Promise((resolve) => {
+    let done = false;
+    let timer = null;
+    const fake = {
+      id: `locate-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      track: null,
+      watchGen: 0,
+      lastWatchAt: 0,
+      lastAlertAt: 0,
+      cinemaRooms: new Set(),
+      send(payload) {
+        if (done || !payload) return;
+        if (payload.type === "room" && payload.room?.roomId) {
+          finish({
+            cid: fake.track?.cid || payload.target?.cid || "",
+            nick: fake.track?.nick || payload.nick || nick,
+            source: payload.detectedBy || payload.room.source || "on-demand",
+            roomId: payload.room.roomId,
+            roomName: payload.room.name || payload.room.roomId,
+            room: payload.room,
+          });
+          return;
+        }
+        if (
+          payload.type === "error" &&
+          ["capacity", "nick_not_found", "invalid_nick", "login_failed"].includes(payload.code)
+        ) {
+          finish(null);
+          return;
+        }
+        if (payload.type === "passive_tracking") finish(null);
+        if (payload.type === "status" && payload.state === "offline") finish(null);
+      },
+    };
+    function finish(result) {
+      if (done) return;
+      done = true;
+      if (timer) clearTimeout(timer);
+      try {
+        tracker.unwatch(fake, { silent: true });
+      } catch {
+        /* ignora */
+      }
+      resolve(result || null);
+    }
+    timer = setTimeout(() => finish(null), timeoutMs);
+    tracker.watch(fake, nick).catch(() => finish(null));
+  });
+}
+
+app.get("/api/radar/locate/:nick", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const nick = safeNick(req.params.nick);
+  if (!nick) {
+    res.status(400).json({ ok: false, error: "nick invalido" });
+    return;
+  }
+
+  const cached = getRoomCache(nick, ROOM_CACHE_TTL_MS);
+  if (cached) {
+    res.json({
+      ok: true,
+      source: "cache",
+      speed: "instant",
+      nick,
+      cid: cached.user_cid,
+      roomId: cached.room_id,
+      roomName: cached.room_name,
+      lastSeen: cached.last_seen,
+      ttlMs: ROOM_CACHE_TTL_MS,
+    });
+    return;
+  }
+
+  const ip = String(req.ip || req.socket.remoteAddress || "unknown");
+  if (!allowBotAction(`locate:${ip}`, 1_000)) {
+    res.status(429).json({ ok: false, error: "Aguarde um instante para localizar outro nick." });
+    return;
+  }
+
+  const waitMs = Math.min(Math.max(Number(req.query.wait) || 15_000, 1_000), 25_000);
+  const result = await locateOnDemand(nick, waitMs);
+  if (!result) {
+    res.status(404).json({
+      ok: false,
+      source: "miss",
+      speed: "timeout",
+      nick,
+      message: "Nao encontrado agora. O cache pode estar frio; tente de novo em instantes.",
+    });
+    return;
+  }
+  res.json({
+    ok: true,
+    source: result.source,
+    speed: result.source === "cache" ? "instant" : "normal",
+    nick: result.nick,
+    cid: result.cid,
+    roomId: result.roomId,
+    roomName: result.roomName,
+    room: result.room,
+  });
 });
 
 app.post("/api/bot/join", async (req, res) => {
@@ -862,11 +985,13 @@ function shutdown(signal) {
     /* ignora */
   }
   detective.stop();
+  crawler.stop();
   roomIndex.stop();
   tracker.destroy();
   cinema.shutdown();
   telegram.stop();
   void guardianBot.shutdown().catch(() => {});
+  closeRoomCache();
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 5_000).unref();
 }

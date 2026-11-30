@@ -160,6 +160,10 @@ TAVILY_API_KEY=sua_chave_tavily
 | `PUBLIC_SITE_URL` | URL pública do frontend usada no clique da notificação (padrão: `https://ronilsondesouza045-beep.github.io/imvu-site`). O antigo `SITE_URL` ainda é lido como fallback. |
 | `ALERT_TTL_MS` | quanto tempo um alerta push fica ativo (padrão 24h) |
 | `MAX_ALERTS` | limite de assinaturas push simultâneas (padrão 30) |
+| `ENABLE_CRAWLER` | liga o crawler de salas públicas que alimenta o cache Tier 0 (padrão `false`) |
+| `CRAWLER_INTERVAL_MS` | intervalo entre ciclos do crawler (padrão 5000 ms; em 429 triplica até `CRAWLER_MAX_INTERVAL_MS`) |
+| `CRAWLER_BATCH_SIZE` | salas varridas por ciclo do crawler (padrão 10) |
+| `ROOM_CACHE_TTL_MS` | validade do cache Tier 0 na busca por nick (padrão 300000 ms = 5 min) |
 | `TARGET_ROOM_SCAN` | quantas filas `chat-<cid>-1..N` assinar (1–800) |
 | `OWN_ROOM_SCAN` | quantas salas próprias do alvo varrer no sync inicial (padrão 120) |
 | `CATVU_RETRY_MS` | intervalo de rechecagem do catvu quando o alvo ainda não foi localizado (padrão 20000) |
@@ -279,6 +283,16 @@ O backend guarda as assinaturas em memória. Se o backend reiniciar, reative os 
 ### Mobile
 
 Abaixo de 640px o site muda para um layout compacto: hero curto, cards de alvo/sala empilhados em uma coluna, ocupantes em 2 colunas e painel de alertas como bottom sheet. Nada fica cortado ou sobreposto; a página rola normalmente. Ao clicar em **Vigiar**, uma barra fixa oferece ativar o push 24h em um toque, já personalizada com o nick monitorado. O painel **Alertas** usa o mesmo conteúdo no desktop e no celular: cabeçalho fixo, corpo rolável, histórico de avisos com data/hora e botão **Limpar**.
+
+### Crawler + Cache (Tier 0)
+
+O Radar tem um cache local (`room_cache`, no mesmo `radar.db`) para responder rápido em salas públicas:
+
+1. O WebSocket `watch` consulta o cache pelo último nick → sala (TTL padrão de 5 min) **antes** de acionar o Tier 1. Se o dado estiver fresco, o card da sala entra na hora com `source: "cache"` e `speed: "instant"`.
+2. Toda descoberta on-demand em sala pública também dá UPSERT no cache.
+3. Com `ENABLE_CRAWLER=true`, um loop em background varre `CRAWLER_BATCH_SIZE` salas públicas por ciclo (10 a cada 5s por padrão), lê o roster e atualiza o cache de cada participante. Em 429 o intervalo triplica (até 60s) e volta ao normal depois.
+4. O crawler é opt-in e assíncrono; não bloqueia o Express. O Tier 1–4 continua intacto como fallback quando o cache está vazio ou velho.
+5. Endpoint REST: `GET /api/radar/locate/:nick?wait=15000` responde `{ "source": "cache", "speed": "instant" }` quando o cache está fresco; sem cache, roda o fluxo normal por até `wait` ms.
 
 ### Guardião de Sala (bot de companhia)
 
@@ -480,7 +494,7 @@ O backend usa `ws` com uma conexão de longa duração para o IMQ e processos em
 - Se o app Android estiver rodando com a mesma conta, os dois logins podem competir pela sessão. Use uma conta dedicada para o backend ou pare o app durante o teste.
 - Não rode o backend local e o backend do Render ao mesmo tempo com a mesma conta: são duas sessões IMQ distintas. Para testar localmente, pare o serviço no Render ou use outra conta.
 - O `imvu://` é exibido em formato legível na interface, mas o botão **Copiar link** copia a versão URL-encoded que o cliente do IMVU espera.
-- O sync inicial tenta, em ordem: `relations.current_room` do usuário (sala atual, inclusive parado) → evento IMQ → catvu, amigos do alvo e varredura pública **em paralelo** (o primeiro que achar vence; a varredura começa em 2s) → grafo social. Re-vigiar o mesmo nick reaproveita a busca em andamento em vez de reiniciar.
+- O sync inicial consulta primeiro o cache Tier 0 (`room_cache`, 5 min); se não houver, tenta `relations.current_room` do usuário (sala atual, inclusive parado) → evento IMQ → catvu, amigos do alvo e varredura pública **em paralelo** (o primeiro que achar vence; a varredura começa em 2s) → grafo social. Re-vigiar o mesmo nick reaproveita a busca em andamento em vez de reiniciar.
 - **Plano C (grafo social):** depois de todos os fallbacks, o backend tenta em cascata: amigos (cache 10 min, até 50 online, concorrência 5) → seguidores (`/profile/profile-user-<cid>/subscribers`, só online, máx. 20) → seguindo (`/profile/profile-user-<cid>/subscriptions`, só online, máx. 20). Para cada pessoa, lê o `current_room`; se vier vazio, força a My Room (`<cid>-1`), e confere o roster (REST + snapshot do catvu). Hard timeout global de 15 s (`SOCIAL_GRAPH_TIMEOUT_MS`). O card chega com `source: "social_graph"`, `"social_graph_followers"` ou `"social_graph_following"`. Logs: “Tentando grafo social via Following...” e “X pessoas online encontradas na lista de Following.”. Se não achar, o status final é: “Localização oculta. Armadilha IMQ ativada.”
 - Sala privada: a relation `current_room` aponta a sala mesmo sem evento; se o roster do IMVU vier 403, os ocupantes conhecidos vêm dos eventos `edge:participants` do IMQ e o `catvu watch` (quando acessível) complementa o snapshot inicial.
 - O probe assina `chat-<cid>-1..800` e considera fila viva quando o gateway responde `status: 0`. As heurísticas de sala privada seguem o `Tracker.kt`.
