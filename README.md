@@ -59,8 +59,7 @@ imvu-site/
 │  ├─ guardian.js        # aba Ferramentas para Sala (Guardião)
 │  ├─ sw.js / manifest.json / icons/
 │  ├─ config.js          # URL do backend no deploy
-│  ├─ vercel.json
-│  └─ netlify.toml
+│  └─ vercel.json
 ├─ render.yaml
 └─ README.md
 ```

@@ -2634,14 +2634,6 @@ kbd {
 }
 
 
-@media (max-width: 640px) {
-  /* deixa o conteudo rolar acima do badge da Netlify no rodape */
-  #guardianView {
-    padding-bottom: 56px;
-  }
-}
-
-
 
 
 .cinema-web-link {
