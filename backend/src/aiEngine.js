@@ -12,7 +12,7 @@ import { RADAR_STOPWORDS } from "./commandRouter.js";
  */
 
 const SYSTEM_PROMPT =
-  "Você é o Guardião, um assistente de IA super inteligente em uma sala do IMVU. Você é amigável, engraçado e conversa sobre qualquer assunto. Você tem memória do que foi falado. A mensagem do usuário já foi dirigida a você; responda diretamente, sem perguntar se deve responder. Responda sempre em português do Brasil, de forma natural, direta e curta (máximo 3 frases). Não explique seu raciocínio nem peça confirmação. Não mencione a sala ou o IMVU a menos que o usuário pergunte. Use a data e hora atuais informadas no contexto para interpretar 'hoje', 'amanhã', 'próximo' e calcular prazos; quando a pergunta envolver quantos dias faltam, calcule a partir da data atual e não copie contagens de dias dos resultados da web. Quando o contexto da web (Tavily) for fornecido, use os dados mais recentes dele e ignore informações antigas do seu treinamento; se o contexto contradisser o que você sabe, siga o contexto. Só diga que pesquisou/consultou a internet quando o contexto da web estiver presente. Nunca invente fatos, datas, feriados, preços ou notícias: se a busca falhar ou não tiver a informação, avise.";
+  "Você é o Guardião, um assistente de IA super inteligente em uma sala do IMVU. Você é amigável, engraçado e conversa sobre qualquer assunto. Você tem memória do que foi falado. A mensagem do usuário já foi dirigida a você; responda diretamente, sem perguntar se deve responder. Responda sempre em português do Brasil, de forma natural, direta e curta (máximo 3 frases). Não explique seu raciocínio nem peça confirmação. Sempre que souber o nome de quem está falando, use o nome na resposta. Nunca invente links de perfil: use exatamente os links fornecidos no contexto da sala. Não mencione a sala ou o IMVU a menos que o usuário pergunte. Use a data e hora atuais informadas no contexto para interpretar 'hoje', 'amanhã', 'próximo' e calcular prazos; quando a pergunta envolver quantos dias faltam, calcule a partir da data atual e não copie contagens de dias dos resultados da web. Quando o contexto da web (Tavily) for fornecido, use os dados mais recentes dele e ignore informações antigas do seu treinamento; se o contexto contradisser o que você sabe, siga o contexto. Só diga que pesquisou/consultou a internet quando o contexto da web estiver presente. Nunca invente fatos, datas, feriados, preços ou notícias: se a busca falhar ou não tiver a informação, avise.";
 
 const SOCIAL_SYSTEM_RULES =
   "Você tem acesso à internet e deve usá-la para buscar informações sobre usuários quando solicitado. " +
@@ -94,6 +94,14 @@ const SOCIAL_STOPWORDS = new Set([
   "essa",
   "esse",
   "isso",
+  "dessa",
+  "desse",
+  "desta",
+  "deste",
+  "nessa",
+  "nesse",
+  "nesta",
+  "neste",
 ]);
 
 const SOCIAL_INTENT =
@@ -298,7 +306,8 @@ function dataHoraAtual() {
 export function buildSystemPrompt(
   contextoDaSala = null,
   contextoDoRadar = "",
-  contextoSocial = ""
+  contextoSocial = "",
+  nomeUsuario = ""
 ) {
   const room =
     contextoDaSala && typeof contextoDaSala === "object"
@@ -313,12 +322,33 @@ export function buildSystemPrompt(
   const roomName = encurtar(room?.name, 80) || "uma sala";
   const owner = encurtar(room?.owner, 60) || "desconhecido";
   const roomId = encurtar(room?.roomId, 32);
+  const roomLink = /^\d+-\d+$/.test(roomId)
+    ? `https://www.imvu.com/next/chat/room-${roomId}/`
+    : "";
   const occupants = Array.isArray(room?.occupants)
     ? room.occupants
         .map((name) => encurtar(name, 40))
         .filter(Boolean)
         .slice(0, 40)
     : [];
+  const people = Array.isArray(room?.people) ? room.people : [];
+  const profileByName = new Map();
+  for (const person of people) {
+    const username = encurtar(person?.username, 40);
+    const displayName = encurtar(person?.displayName || username, 40);
+    const profileUrl = String(
+      person?.profileUrl || (username ? linkImvu(username) : "")
+    ).trim();
+    const entry = { username, displayName, profileUrl };
+    if (displayName) profileByName.set(normalizar(displayName), entry);
+    if (username) profileByName.set(normalizar(username), entry);
+  }
+  const occupantsComLink = occupants.map((name) => {
+    const person = profileByName.get(normalizar(name));
+    return person?.profileUrl ? `${name} (${person.profileUrl})` : name;
+  });
+  const ownerLink =
+    owner && owner !== "desconhecido" ? linkImvu(owner) : "";
   const countValue = Number(room?.count);
   const count = Number.isFinite(countValue)
     ? Math.max(0, Math.trunc(countValue))
@@ -337,10 +367,15 @@ export function buildSystemPrompt(
 
   const contexto = room
     ? [
-        `Contexto em tempo real: você é o Guardião da sala "${roomName}" do IMVU. O dono é ${owner}. Pessoas agora: ${
-          occupants.length ? occupants.join(", ") : "ninguém além de você"
+        `Contexto em tempo real: você é o Guardião da sala "${roomName}" do IMVU. O dono é ${owner}${
+          ownerLink ? ` (${ownerLink})` : ""
+        }. Pessoas agora: ${
+          occupantsComLink.length
+            ? occupantsComLink.join(", ")
+            : "ninguém além de você"
         }. Total: ${count}.`,
         roomId ? `ID da sala: ${roomId}.` : "",
+        roomLink ? `Link da sala: ${roomLink}.` : "",
         privacy ? `Tipo: sala ${privacy}.` : "",
       ]
         .filter(Boolean)
@@ -352,6 +387,12 @@ export function buildSystemPrompt(
     SYSTEM_PROMPT,
     `Data e hora atuais: ${agora.date}, ${agora.time} (horário de Brasília). Use essa data como referência para "hoje", "amanhã", "próximo" e cálculos de datas.`,
   ];
+  const falante = encurtar(nomeUsuario, 60);
+  if (falante) {
+    parts.push(
+      `Quem está falando agora: ${falante}. Chame essa pessoa pelo nome na resposta.`
+    );
+  }
   if (contexto) parts.push(contexto);
   else if (roomText) parts.push(`Contexto da sala: ${roomText}`);
 
@@ -365,7 +406,7 @@ export function buildSystemPrompt(
 
   if (contexto || roomText || radar) {
     parts.push(
-      "Se o usuário perguntar 'quem tá aqui' ou sobre a sala, use o contexto da sala acima. Se perguntar sobre alguém que NÃO está na sala (ex: 'onde está o ir0ni?'), responda usando o contexto do radar enviado. Aja de forma natural, como se você soubesse de tudo. Nunca diga que recebeu um contexto do sistema nem cite IDs internos a menos que o usuário peça."
+      "Se o usuário perguntar 'quem tá aqui' ou sobre a sala, use o contexto da sala acima. Se perguntar sobre alguém que NÃO está na sala (ex: 'onde está o ir0ni?'), responda usando o contexto do radar enviado. Para perguntas sobre o dono ou alguém da sala, use o nome e o link exatos do contexto; nunca invente ou copie um nick aleatório da frase. O link da sala é o que está no contexto: use-o quando o usuário quiser entrar. Aja de forma natural, como se você soubesse de tudo. Nunca diga que recebeu um contexto do sistema nem cite IDs internos a menos que o usuário peça."
     );
   }
 
@@ -479,12 +520,113 @@ function montarConsultaPesquisa(texto) {
   return limpa;
 }
 
+function perguntaDonoDaSala(texto) {
+  const normalized = normalizar(texto);
+  const matched =
+    /\b(?:quem\s+e\s+(?:o|a)\s+(?:dono|dona|owner|host|criador|criadora)|(?:dono|dona|owner|host|criador|criadora)\s+(?:dessa|deste|desta|desse|da|do)\s+(?:sala|room|my\s+room|aqui))\b/i.test(
+      normalized
+    );
+  if (!matched) return null;
+  return { feminino: /\bdona\b/.test(normalized) };
+}
+
+/**
+ * Respostas determinísticas para perguntas sobre a sala.
+ * Evita que a IA invente ou troque o link do dono/ocupante.
+ */
+export function respostaDiretaDaSala(texto, contextoDaSala) {
+  const room =
+    contextoDaSala && typeof contextoDaSala === "object"
+      ? contextoDaSala
+      : null;
+  if (!room) return "";
+
+  const raw = String(texto || "").replace(/\s+/g, " ").trim();
+  if (!raw) return "";
+  const normalized = normalizar(raw);
+  const owner = encurtar(room.owner, 60);
+  const people = Array.isArray(room.people) ? room.people : [];
+
+  const ownerQuestion = perguntaDonoDaSala(raw);
+  if (ownerQuestion) {
+    if (!owner) return "Não consegui identificar o dono desta sala agora.";
+    const artigo = ownerQuestion.feminino ? "A dona" : "O dono";
+    return `${artigo} desta sala é ${owner}. Perfil no IMVU: ${linkImvu(owner)}`;
+  }
+
+  if (
+    /\b(?:quem\s+(?:ta|esta)\s+(?:aqui|na\s+sala|nessa\s+sala)|quem\s+e\s+quem)\b/i.test(
+      normalized
+    )
+  ) {
+    const entries = people
+      .map((person) => {
+        const name = encurtar(person?.displayName || person?.username, 40);
+        const url = String(
+          person?.profileUrl ||
+            (person?.username ? linkImvu(person.username) : "")
+        ).trim();
+        return name ? `${name}${url ? ` (${url})` : ""}` : "";
+      })
+      .filter(Boolean);
+    if (entries.length) {
+      const list = entries.slice(0, 6);
+      return `Agora na sala (${entries.length}): ${list.join(", ")}${
+        entries.length > 6 ? " e mais" : ""
+      }.`;
+    }
+    const names = Array.isArray(room.occupants)
+      ? room.occupants.map((name) => encurtar(name, 40)).filter(Boolean).slice(0, 6)
+      : [];
+    if (names.length) return `Agora na sala: ${names.join(", ")}.`;
+    return "";
+  }
+
+  const asksPerson =
+    /\b(?:quem|cad[eê]|onde|perfil|link|instagram|acha|procura|localiza|fala|sobre|conhece)\b/i.test(
+      normalized
+    );
+  if (!asksPerson) return "";
+
+  for (const person of people) {
+    const username = encurtar(person?.username, 40);
+    const displayName = encurtar(person?.displayName || username, 40);
+    const names = [...new Set([username, displayName].filter(Boolean))];
+    if (!names.length) continue;
+    const matched = names.some((name) => {
+      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      return new RegExp(
+        `(^|[^a-z0-9_])${normalizar(escaped)}([^a-z0-9_]|$)`,
+        "i"
+      ).test(normalized);
+    });
+    if (!matched) continue;
+    const url = String(
+      person?.profileUrl ||
+        (person?.username ? linkImvu(person.username) : "")
+    ).trim();
+    if (!url) continue;
+    return `${displayName || username} está nesta sala. Perfil no IMVU: ${url}`;
+  }
+
+  return "";
+}
+
 // ---------------- memória curta por usuário ----------------
 
 const historico = new Map();
+const nomesPorUsuario = new Map();
 
 function chaveUsuario(userId) {
   return String(userId || "anon");
+}
+
+function nomeDaMensagem(texto) {
+  const match =
+    /\b(?:meu nome (?:e|é)|me chama de|pode me chamar de)\s+([\p{L}\p{N}_.-]{2,32})/iu.exec(
+      String(texto || "")
+    );
+  return match ? match[1].replace(/[.,!?;:]+$/, "").trim() : "";
 }
 
 function getHistorico(userId) {
@@ -509,9 +651,12 @@ function salvarHistorico(userId, textoUsuario, resposta) {
 export function limparHistorico(userId) {
   if (userId === undefined) {
     historico.clear();
+    nomesPorUsuario.clear();
     return;
   }
-  historico.delete(chaveUsuario(userId));
+  const key = chaveUsuario(userId);
+  historico.delete(key);
+  nomesPorUsuario.delete(key);
 }
 
 // ---------------- Tavily ----------------
@@ -790,7 +935,8 @@ export async function gerarResposta(
   textoUsuario,
   contextoDaSala = null,
   contextoDoRadar = "",
-  userId = "anon"
+  userId = "anon",
+  nomeUsuario = ""
 ) {
   // Compatibilidade com a assinatura antiga gerarResposta(texto, userId).
   let userKey = userId;
@@ -808,10 +954,32 @@ export async function gerarResposta(
     .slice(0, 500);
   if (!texto) return "";
 
+  const nomeExplicito = nomeDaMensagem(texto);
+  const chaveNome = chaveUsuario(userKey);
+  if (nomeExplicito) {
+    nomesPorUsuario.set(chaveNome, nomeExplicito);
+    if (nomesPorUsuario.size > 500) {
+      const oldest = nomesPorUsuario.keys().next().value;
+      if (oldest) nomesPorUsuario.delete(oldest);
+    }
+  }
+  const nomeFalante =
+    nomeExplicito ||
+    nomesPorUsuario.get(chaveNome) ||
+    String(nomeUsuario || "").trim();
+
   const dataHora = respostaDataHora(texto);
   if (dataHora) {
     salvarHistorico(userKey, texto, dataHora);
     return dataHora;
+  }
+
+  // Perguntas sobre o dono ou alguém da sala usam os dados exatos do
+  // contexto, sem passar pela IA (evita link errado).
+  const respostaSala = respostaDiretaDaSala(texto, salaContexto);
+  if (respostaSala) {
+    salvarHistorico(userKey, texto, respostaSala);
+    return respostaSala;
   }
 
   // Intenção de perfil/redes sociais: busca o Instagram + link do IMVU
@@ -849,7 +1017,8 @@ export async function gerarResposta(
   const systemInstruction = buildSystemPrompt(
     salaContexto,
     radarContexto,
-    socialContext
+    socialContext,
+    nomeFalante
   );
 
   const agora = dataHoraAtual();

@@ -104,6 +104,14 @@ const STOPWORDS = new Set([
   "moderadora",
   "criador",
   "criadora",
+  "dessa",
+  "desse",
+  "desta",
+  "deste",
+  "nessa",
+  "nesse",
+  "nesta",
+  "neste",
 ]);
 
 function normalizar(value) {

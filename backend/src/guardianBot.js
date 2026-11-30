@@ -952,6 +952,14 @@ class GuardianBot {
     const userId = String(message.author?.id || message.userId || "");
     if (!userId || userId === this.botCid()) return;
 
+    const authorName = clean(
+      message.author?.displayName ||
+        message.author?.username ||
+        message.participant?.user?.displayName ||
+        message.participant?.user?.username ||
+        ""
+    );
+
     // Comandos (!) são roteados aqui e nunca vão para a IA.
     if (text.startsWith("!")) {
       if (typeof this.onCommand !== "function") return;
@@ -1003,7 +1011,7 @@ class GuardianBot {
     // a conversa normal continua sem o contexto extra.
     let contextoDoRadar = "";
     if (typeof this.onRadarQuery === "function") {
-      contextoDoRadar = await this.onRadarQuery(text).catch((error) => {
+      contextoDoRadar = await this.onRadarQuery(text, roomId).catch((error) => {
         console.warn(
           `[guardian] radar automatico falhou: ${error?.message || error}`
         );
@@ -1015,7 +1023,8 @@ class GuardianBot {
       text,
       contextoDaSala,
       contextoDoRadar,
-      userKey
+      userKey,
+      authorName
     );
     if (!resposta) return;
 
@@ -1184,12 +1193,27 @@ class GuardianBot {
       context.privacy = String(room.privacy || context.privacy || "");
     }
 
+    const people = this.getRoomParticipants(id)
+      .map((person) => ({
+        cid: String(person?.cid || ""),
+        username: clean(person?.username),
+        displayName: clean(person?.displayName || person?.username),
+        profileUrl: clean(person?.profileUrl),
+      }))
+      .filter(
+        (person) =>
+          person.cid &&
+          person.cid !== this.botCid() &&
+          (person.username || person.displayName)
+      );
+
     return {
       roomId: id,
       name: context.name || state.roomName || id,
       owner: context.owner || "",
       privacy: context.privacy || "",
       occupants: [...context.occupants.values()],
+      people,
       count: context.occupants.size,
       updatedAt: context.updatedAt || 0,
     };

@@ -10,6 +10,7 @@ import {
   listVisits as listHistoryVisits,
   recordVisit as recordHistoryVisit,
 } from "./visitHistory.js";
+import { lookupRoomIndex } from "./roomIndex.js";
 
 /**
  * Comandos de chat do Guardiao.
@@ -165,6 +166,21 @@ let log = console;
 
 const radarCooldowns = new Map();
 
+const LOCATE_INTERVAL_MS = Math.max(
+  10_000,
+  Number(process.env.LOCATE_INTERVAL_MS) || 20_000
+);
+const LOCATE_API_INTERVAL_MS = Math.max(
+  60_000,
+  Number(process.env.LOCATE_API_INTERVAL_MS) || 10 * 60_000
+);
+const LOCATE_MAX_MS = Math.max(
+  10 * 60_000,
+  Number(process.env.LOCATE_MAX_MS) || 24 * 60 * 60_000
+);
+const MAX_LOCATE_JOBS_PER_ROOM = 5;
+const locateJobs = new Map();
+
 function commandDonoId(roomId) {
   return `sala-${String(roomId || "")}`;
 }
@@ -179,11 +195,11 @@ function roomIsPrivate(room) {
   const privacy = normalizar(room.privacy_type || room.privacy || "");
   if (privacy === "public" || privacy === "publica") return false;
   if (privacy === "private" || privacy === "privada") return true;
-  return String(room.roomId || "").endsWith("-1");
+  return String(room.roomId || room.rid || "").endsWith("-1");
 }
 
 function roomTypeLabel(room) {
-  const id = String(room?.roomId || "");
+  const id = String(room?.roomId || room?.rid || "");
   if (id.endsWith("-1")) return "My Room";
   return roomIsPrivate(room) ? "Privada" : "Pública";
 }
@@ -375,8 +391,15 @@ async function resolveLocation(
   return { room, occupants };
 }
 
+function roomLink(roomId) {
+  const rid = String(roomId || "");
+  return /^\d+-\d+$/.test(rid)
+    ? `https://www.imvu.com/next/chat/room-${rid}/`
+    : "";
+}
+
 function descreverSala(room, occupants) {
-  const rid = String(room?.roomId || "");
+  const rid = String(room?.roomId || room?.rid || "");
   const tipo = roomTypeLabel(room);
   const name = clean(room?.name);
   const hasName =
@@ -394,14 +417,159 @@ function descreverSala(room, occupants) {
   if (hasName) partes.splice(1, 0, `"${name}"`);
   if (unique.length) {
     partes.push(
-      `${unique.length} pessoa(s): ${unique.slice(0, 8).join(", ")}${
-        unique.length > 8 ? " e mais" : ""
+      `${unique.length} pessoa(s): ${unique.slice(0, 20).join(", ")}${
+        unique.length > 20 ? " e mais" : ""
       }`
     );
   } else {
     partes.push("ninguém visível no roster");
   }
+
+  const link = roomLink(rid);
+  if (link) partes.push(`link: ${link}`);
   return partes.join(" · ");
+}
+
+function chaveLocalizacao(roomId, profile, nick) {
+  const alvo = normalizar(nick) || String(profile?.cid || "");
+  return `${roomId}:${alvo}`;
+}
+
+function cancelarLocalizacao(roomId, cid, nick) {
+  const alvoCid = String(cid || "");
+  const alvoNick = normalizar(nick);
+  let cancelled = false;
+
+  for (const [key, job] of locateJobs) {
+    if (job.roomId !== roomId) continue;
+    const jobCid = String(job.profile?.cid || "");
+    if (
+      (alvoCid && jobCid === alvoCid) ||
+      (alvoNick && normalizar(job.nick) === alvoNick)
+    ) {
+      job.cancelled = true;
+      if (job.timer) clearTimeout(job.timer);
+      locateJobs.delete(key);
+      cancelled = true;
+    }
+  }
+
+  return cancelled;
+}
+
+/**
+ * Busca persistente do !localizar.
+ * A cada 20 s consulta o indice de salas publicas (SELECT no SQLite) e,
+ * a cada 10 min, faz uma checagem completa via tracker/API/Catvu.
+ * Quando encontra, manda ocupantes e link da sala no chat.
+ */
+function iniciarBuscaLocalizacao({ roomId, nick, profile }) {
+  const key = chaveLocalizacao(roomId, profile, nick);
+  if (locateJobs.has(key)) return { started: false, reason: "exists" };
+
+  const ativos = [...locateJobs.values()].filter(
+    (job) => job.roomId === roomId && !job.cancelled
+  );
+  if (ativos.length >= MAX_LOCATE_JOBS_PER_ROOM) {
+    return { started: false, reason: "limit" };
+  }
+
+  const job = {
+    roomId,
+    nick,
+    profile: profile || { username: nick },
+    expiresAt: Date.now() + LOCATE_MAX_MS,
+    nextApiAt: Date.now() + LOCATE_API_INTERVAL_MS,
+    timer: null,
+    cancelled: false,
+  };
+  locateJobs.set(key, job);
+
+  const finalizar = () => {
+    job.cancelled = true;
+    if (job.timer) clearTimeout(job.timer);
+    locateJobs.delete(key);
+  };
+
+  const tick = async () => {
+    job.timer = null;
+    if (job.cancelled) return;
+
+    if (!guardianBot?.isConnected?.(roomId)) {
+      finalizar();
+      return;
+    }
+
+    if (Date.now() >= job.expiresAt) {
+      finalizar();
+      const horas = Math.round(LOCATE_MAX_MS / 3_600_000);
+      await guardianBot
+        .sendToRoom(
+          roomId,
+          `⏱️ Parei de procurar ${job.nick} após ${horas}h. Use !localizar ${job.nick} para tentar de novo.`
+        )
+        .catch(() => {});
+      return;
+    }
+
+    let encontrado = null;
+    try {
+      const indexed =
+        lookupRoomIndex(job.nick) ||
+        (job.profile?.username && job.profile.username !== job.nick
+          ? lookupRoomIndex(job.profile.username)
+          : null);
+
+      if (indexed?.roomId) {
+        const vistoEm = Date.parse(indexed.timestamp || "");
+        const recente =
+          Number.isFinite(vistoEm) &&
+          Date.now() - vistoEm <= 5 * 60_000;
+        if (recente) {
+          encontrado = await resolveLocation(job.profile, {
+            catvuTimeout: 8_000,
+          });
+        }
+      }
+
+      if (!encontrado?.room?.roomId && Date.now() >= job.nextApiAt) {
+        job.nextApiAt = Date.now() + LOCATE_API_INTERVAL_MS;
+        encontrado = await resolveLocation(job.profile, {
+          catvuTimeout: 10_000,
+        });
+      }
+    } catch (error) {
+      log.warn(
+        `[commands] busca de ${job.nick} falhou: ${error?.message || error}`
+      );
+    }
+
+    if (encontrado?.room?.roomId) {
+      finalizar();
+      recordVisit({
+        cid: job.profile?.cid || "",
+        nick: job.nick,
+        room: encontrado.room,
+      });
+      await guardianBot
+        .sendToRoom(
+          roomId,
+          `✅ Achei ${job.nick}! Está em ${descreverSala(
+            encontrado.room,
+            encontrado.occupants
+          )}.`
+        )
+        .catch(() => {});
+      return;
+    }
+
+    job.timer = setTimeout(tick, LOCATE_INTERVAL_MS);
+    job.timer?.unref?.();
+  };
+
+  job.timer = setTimeout(tick, 5_000);
+  job.timer?.unref?.();
+  return { started: true };
 }
 
 function recordVisit({ cid, nick, room }) {
@@ -720,24 +888,38 @@ async function cmdLocalizar(roomId, args) {
   const nick = safeNick(String(args || "").split(/\s+/)[0]);
   if (!nick) return "⚠️ Uso: !localizar [nick]";
 
-  const profile = await resolveProfile(nick);
+  const profile = await resolveProfile(nick, { catvuFallback: true }).catch(
+    () => null
+  );
   const alvoNick = clean(profile?.username || nick);
   const { room, occupants } = await resolveLocation(
     profile || { username: nick },
     { catvuTimeout: 12_000 }
   );
 
-  if (!room?.roomId) {
-    return `🔍 Não consegui localizar ${alvoNick} agora. Pode estar offline ou com a localização oculta.`;
+  if (room?.roomId) {
+    recordVisit({
+      cid: profile?.cid || "",
+      nick: alvoNick,
+      room,
+    });
+    return `📍 ${alvoNick} está em ${descreverSala(room, occupants)}.`;
   }
 
-  recordVisit({
-    cid: profile?.cid || "",
+  const busca = iniciarBuscaLocalizacao({
+    roomId,
     nick: alvoNick,
-    room,
+    profile,
   });
 
-  return `📍 ${alvoNick} está em ${descreverSala(room, occupants)}.`;
+  if (!busca.started) {
+    if (busca.reason === "limit") {
+      return "⚠️ Já estou procurando muitas pessoas nesta sala. Use !parar em alguma e tente de novo.";
+    }
+    return `🔎 Já estou procurando ${alvoNick}. Aviso aqui quando encontrar.`;
+  }
+
+  return `🔎 ${alvoNick} não está em sala pública agora. Vou continuar procurando em todas as salas e aviso aqui quando encontrar.`;
 }
 
 async function cmdParar(roomId, args) {
@@ -768,6 +950,7 @@ async function cmdParar(roomId, args) {
   }
 
   const alvoNick = clean(row?.nick_alvo || profile?.username || nick);
+  const buscaCancelada = cancelarLocalizacao(roomId, cid, alvoNick);
 
   if (
     cid &&
@@ -787,7 +970,10 @@ async function cmdParar(roomId, args) {
     }
   }
 
-  if (!row) return `⚠️ ${alvoNick} não está sendo monitorado nesta sala.`;
+  if (!row) {
+    if (buscaCancelada) return `🚫 Busca de ${alvoNick} cancelada.`;
+    return `⚠️ ${alvoNick} não está sendo monitorado nesta sala.`;
+  }
   return `🚫 Monitoramento de ${alvoNick} cancelado.`;
 }
 
@@ -845,9 +1031,32 @@ async function radarForNick(nick) {
  * Chamado pelo GuardianBot antes de enviar a mensagem para a IA.
  * Retorna "" quando a mensagem nao parece uma pergunta sobre alguem.
  */
-async function buildRadarContext(text) {
-  const nick = extractNickFromQuestion(text);
+async function buildRadarContext(text, roomId = "") {
+  const raw = String(text || "");
+  const normalized = normalizar(raw);
+  if (
+    /\b(?:quem\s+e\s+(?:o|a)\s+(?:dono|dona|owner|host)|(?:dono|dona|owner|host)\s+(?:dessa|deste|desta|desse|da|do)\s+(?:sala|room))\b/i.test(
+      normalized
+    )
+  ) {
+    return "";
+  }
+
+  const nick = extractNickFromQuestion(raw);
   if (!nick) return "";
+
+  const room = roomId ? guardianBot?.roomContext?.(roomId) : null;
+  const alvoNormalizado = normalizar(nick);
+  const pessoaNaSala =
+    (room?.occupants || []).some(
+      (name) => normalizar(name) === alvoNormalizado
+    ) ||
+    (room?.people || []).some(
+      (person) =>
+        normalizar(person?.username) === alvoNormalizado ||
+        normalizar(person?.displayName) === alvoNormalizado
+    );
+  if (pessoaNaSala) return "";
 
   const key = nick.toLowerCase();
   const now = Date.now();
@@ -966,5 +1175,7 @@ export {
   handleCommand,
   buildRadarContext,
   recordTrackedRoom,
+  descreverSala,
+  roomLink,
   stats,
 };

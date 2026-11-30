@@ -9,6 +9,7 @@ import {
   buildSystemPrompt,
   detectarBuscaSocial,
   extrairInstagram,
+  respostaDiretaDaSala,
 } from "../src/aiEngine.js";
 
 test("parseCommand reconhece os quatro comandos", () => {
@@ -75,6 +76,69 @@ test("buildSystemPrompt inclui a data atual", () => {
   const prompt = buildSystemPrompt();
   assert.match(prompt, /Data e hora atuais:/);
   assert.match(prompt, /horário de Brasília/);
+});
+
+test("buildSystemPrompt inclui nome do falante e links exatos da sala", () => {
+  const prompt = buildSystemPrompt(
+    {
+      roomId: "123-1",
+      name: "The Penthouse",
+      owner: "lSaory",
+      occupants: ["lSaory", "Maria"],
+      people: [
+        {
+          username: "lSaory",
+          displayName: "lSaory",
+          profileUrl: "https://www.imvu.com/next/u/lSaory/",
+        },
+        {
+          username: "maria",
+          displayName: "Maria",
+          profileUrl: "https://www.imvu.com/next/u/maria/",
+        },
+      ],
+      count: 2,
+    },
+    "",
+    "",
+    "Roni"
+  );
+
+  assert.match(prompt, /Quem está falando agora: Roni/);
+  assert.match(prompt, /https:\/\/www\.imvu\.com\/next\/u\/lSaory\//);
+  assert.match(prompt, /https:\/\/www\.imvu\.com\/next\/u\/maria\//);
+  assert.match(
+    prompt,
+    /https:\/\/www\.imvu\.com\/next\/chat\/room-123-1\//
+  );
+});
+
+test("respostaDiretaDaSala usa o dono e os ocupantes corretos", () => {
+  const sala = {
+    owner: "lSaory",
+    occupants: ["lSaory", "Maria"],
+    people: [
+      {
+        username: "lSaory",
+        displayName: "lSaory",
+        profileUrl: "https://www.imvu.com/next/u/lSaory/",
+      },
+      {
+        username: "maria",
+        displayName: "Maria",
+        profileUrl: "https://www.imvu.com/next/u/maria/",
+      },
+    ],
+  };
+
+  assert.equal(
+    respostaDiretaDaSala("quem é a dona dessa sala?", sala),
+    "A dona desta sala é lSaory. Perfil no IMVU: https://www.imvu.com/next/u/lSaory/"
+  );
+  assert.equal(
+    respostaDiretaDaSala("quem é a Maria?", sala),
+    "Maria está nesta sala. Perfil no IMVU: https://www.imvu.com/next/u/maria/"
+  );
 });
 
 test("detectarBuscaSocial extrai o alvo de pedidos de perfil", () => {

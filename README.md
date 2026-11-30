@@ -150,6 +150,9 @@ TAVILY_API_KEY=sua_chave_tavily
 | `BOT_SEND_INTERVAL_MS` | intervalo mínimo entre mensagens do bot (padrão 1500 ms) |
 | `GUARDIAN_COOLDOWN_MS` | intervalo mínimo entre respostas para a mesma pessoa (padrão 5000 ms) |
 | `GUARDIAN_TRIAL_HOURS` | duração da ativação/renovação da assinatura da sala (padrão 720 h) |
+| `LOCATE_INTERVAL_MS` | intervalo de consulta ao índice de salas no `!localizar` (padrão 20000 ms) |
+| `LOCATE_API_INTERVAL_MS` | intervalo da checagem completa (tracker/API/Catvu) do `!localizar` (padrão 600000 ms = 10 min) |
+| `LOCATE_MAX_MS` | tempo máximo da busca em segundo plano do `!localizar` (padrão 86400000 ms = 24 h) |
 | `NVIDIA_API_KEY` | chave da NVIDIA NIM (https://build.nvidia.com) usada pelo cérebro do Guardião |
 | `NVIDIA_MODEL` | modelo NVIDIA NIM (padrão `nvidia/nemotron-3.5-lightning-30b-a3b`); a resposta usa streaming e separa `reasoning_content` (log interno) de `content` (chat) |
 | `NVIDIA_TIMEOUT_MS` | tempo máximo da resposta da IA em ms (padrão 90000) |
@@ -307,6 +310,8 @@ A aba **🛡️ Ferramentas para Sala** substituiu o antigo módulo de música. 
 - **Só responde quando é chamado pelo nome:** a mensagem precisa mencionar o login/display do bot (ex.: `tropinha1` ou `tropinha`) ou `Guardião` e trazer um assunto. Conversas paralelas da sala são ignoradas.
 - Responde a **qualquer assunto** no chat: conhecimento geral, tecnologia, matemática, conselhos, piadas, histórias e atualidades. Não fica preso a assuntos da sala.
 - **Memória curta:** guarda as últimas **5 interações** por usuário (10 mensagens) para manter o contexto. A memória é em RAM; zera quando o backend reinicia.
+- **Nome de quem fala:** o bot recebe o display name do autor e trata a pessoa pelo nome; se ela disser “me chama de X”, guarda o apelido na memória da conversa.
+- **Links corretos:** perguntas sobre o dono ou alguém da sala usam o perfil real do contexto (username), não um nick aleatório da frase.
 - **Busca web (Tavily):** quando o usuário pede algo atual (notícias, preços, promoções do IMVU, "pesquise"), o backend consulta a Tavily e injeta os **3 principais resultados** no contexto do modelo, que formula a resposta. Não há function calling: a busca é feita antes da chamada da IA.
 - **Anti-flood:** no máximo uma resposta a cada **5 s por pessoa** (`GUARDIAN_COOLDOWN_MS`), uma fila global com intervalo mínimo de **1500 ms** entre mensagens (`BOT_SEND_INTERVAL_MS`) e um intervalo global de **4,5 s** entre chamadas à NVIDIA NIM (`NVIDIA_MIN_INTERVAL_MS`) para não estourar a cota.
 - Mantém a presença com o keepalive de 45 s do IMQ e **reentra automaticamente** se cair (com backoff), enquanto a assinatura da sala estiver ativa.
@@ -319,11 +324,13 @@ A aba **🛡️ Ferramentas para Sala** substituiu o antigo módulo de música. 
 | Comando | O que faz |
 |---|---|
 | `!vigiar [nick]` | Salva o alvo na sala e liga o monitoramento 24h. |
-| `!localizar [nick]` | Mostra a sala atual, privacidade e ocupantes. |
-| `!parar [nick]` | Remove o alvo do monitoramento. |
+| `!localizar [nick]` | Procura até achar; mostra ocupantes e o link da sala. Se não achar de imediato, continua em segundo plano por até 24h. |
+| `!parar [nick]` | Remove o alvo do monitoramento e cancela buscas do `!localizar`. |
 | `!historico [nick]` | Mostra até 10 salas recentes, com “há 2h”, “há 1h” quando o backend observou a visita. |
 
 O `!historico` cruza três fontes: a tabela `historico_salas` (alimentada pelo índice de salas públicas a cada 3 min e pelo tracker dos alvos vigiados), a tabela antiga de visitas e o `recent_rooms` do IMVU. O IMVU só entrega `recent_rooms` para a própria conta logada (o rastreador), então para os outros nicks o histórico cresce conforme o backend vê a pessoa nas salas públicas ou enquanto ela está sendo vigiada.
+
+O `!localizar` consulta o índice de salas públicas a cada 20 s e faz uma checagem completa (tracker/API/Catvu) a cada 10 min. Quando encontra, envia no chat o nome da sala, os ocupantes e o link direto `https://www.imvu.com/next/chat/room-<id>/`. A busca continua em segundo plano por até 24 h ou até você usar `!parar [nick]`.
 
 **IA (NVIDIA NIM):** crie uma API key em https://build.nvidia.com/ e defina `NVIDIA_API_KEY` no `backend/.env` e nas variáveis de ambiente do Render (serviço `imvu-site-backend`). O modelo padrão é `nvidia/nemotron-3.5-lightning-30b-a3b` e pode ser trocado por `NVIDIA_MODEL`. Sem a chave, o bot entra na sala mas não conversa.
 
