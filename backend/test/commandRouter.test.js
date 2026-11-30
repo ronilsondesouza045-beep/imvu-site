@@ -71,6 +71,12 @@ test("buildSystemPrompt funciona sem contexto (conversa normal)", () => {
   assert.doesNotMatch(prompt, /Contexto do radar/);
 });
 
+test("buildSystemPrompt inclui a data atual", () => {
+  const prompt = buildSystemPrompt();
+  assert.match(prompt, /Data e hora atuais:/);
+  assert.match(prompt, /horário de Brasília/);
+});
+
 test("detectarBuscaSocial extrai o alvo de pedidos de perfil", () => {
   assert.equal(detectarBuscaSocial("quem é lsaory?"), "lsaory");
   assert.equal(detectarBuscaSocial("acha o instagram da Maria"), "Maria");

@@ -12,7 +12,7 @@ import { RADAR_STOPWORDS } from "./commandRouter.js";
  */
 
 const SYSTEM_PROMPT =
-  "Você é o Guardião, um assistente de IA super inteligente em uma sala do IMVU. Você é amigável, engraçado e conversa sobre qualquer assunto. Você tem memória do que foi falado. Se o usuário pedir para pesquisar algo na internet (ex: 'pesquise', 'qual a promoção', 'o que está acontecendo') e o contexto da web for fornecido, responda com base nele. Responda de forma natural e curta (máximo 3 frases). Só responda quando a mensagem mencionar seu nome ou 'Guardião' e trouxer um assunto. Não mencione a sala ou o IMVU a menos que o usuário pergunte. Nunca invente fatos: se a busca falhar ou não tiver a informação, avise.";
+  "Você é o Guardião, um assistente de IA super inteligente em uma sala do IMVU. Você é amigável, engraçado e conversa sobre qualquer assunto. Você tem memória do que foi falado. A mensagem do usuário já foi dirigida a você; responda diretamente, sem perguntar se deve responder. Responda sempre em português do Brasil, de forma natural, direta e curta (máximo 3 frases). Não explique seu raciocínio nem peça confirmação. Não mencione a sala ou o IMVU a menos que o usuário pergunte. Use a data e hora atuais informadas no contexto para interpretar 'hoje', 'amanhã', 'próximo' e calcular prazos; quando a pergunta envolver quantos dias faltam, calcule a partir da data atual e não copie contagens de dias dos resultados da web. Quando o contexto da web (Tavily) for fornecido, use os dados mais recentes dele e ignore informações antigas do seu treinamento; se o contexto contradisser o que você sabe, siga o contexto. Só diga que pesquisou/consultou a internet quando o contexto da web estiver presente. Nunca invente fatos, datas, feriados, preços ou notícias: se a busca falhar ou não tiver a informação, avise.";
 
 const SOCIAL_SYSTEM_RULES =
   "Você tem acesso à internet e deve usá-la para buscar informações sobre usuários quando solicitado. " +
@@ -142,8 +142,8 @@ const AI_MIN_INTERVAL_MS = Math.max(
   Number(process.env.NVIDIA_MIN_INTERVAL_MS) || 4_500
 );
 const MAX_HISTORY_MESSAGES = 10; // 5 interações (user + assistant)
-const MAX_RESPONSE_TOKENS = 4_096;
-const REASONING_BUDGET = 16_384;
+const MAX_RESPONSE_TOKENS = 8_192;
+const REASONING_BUDGET = 2_048;
 const FOFOCA_MAX_TOKENS = 2_048;
 const FOFOCA_REASONING_BUDGET = 512;
 const TAVILY_URL = "https://api.tavily.com/search";
@@ -268,6 +268,29 @@ function encurtar(value, max) {
     .slice(0, max);
 }
 
+function dataHoraAtual() {
+  const now = new Date();
+  const date = new Intl.DateTimeFormat("pt-BR", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "America/Sao_Paulo",
+  }).format(now);
+  const time = new Intl.DateTimeFormat("pt-BR", {
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: "America/Sao_Paulo",
+  }).format(now);
+  const short = new Intl.DateTimeFormat("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    timeZone: "America/Sao_Paulo",
+  }).format(now);
+  return { date, time, short };
+}
+
 /**
  * Monte o System Prompt do Guardião com o contexto ao vivo da sala e,
  * quando houver, o resultado do radar sobre alguém fora dela.
@@ -324,7 +347,11 @@ export function buildSystemPrompt(
         .join(" ")
     : "";
 
-  const parts = [SYSTEM_PROMPT];
+  const agora = dataHoraAtual();
+  const parts = [
+    SYSTEM_PROMPT,
+    `Data e hora atuais: ${agora.date}, ${agora.time} (horário de Brasília). Use essa data como referência para "hoje", "amanhã", "próximo" e cálculos de datas.`,
+  ];
   if (contexto) parts.push(contexto);
   else if (roomText) parts.push(`Contexto da sala: ${roomText}`);
 
@@ -357,19 +384,7 @@ function respostaDataHora(textoUsuario) {
   const asksTime = /que horas sao|que hora e/.test(normalized);
   if (!asksDate && !asksTime) return "";
 
-  const now = new Date();
-  const date = new Intl.DateTimeFormat("pt-BR", {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-    timeZone: "America/Sao_Paulo",
-  }).format(now);
-  const time = new Intl.DateTimeFormat("pt-BR", {
-    hour: "2-digit",
-    minute: "2-digit",
-    timeZone: "America/Sao_Paulo",
-  }).format(now);
+  const { date, time } = dataHoraAtual();
 
   if (asksDate && asksTime) {
     return `Hoje é ${date}, agora são ${time} (horário de Brasília).`;
@@ -410,6 +425,58 @@ function pediuPesquisa(texto) {
   return /\b(pesquise|pesquisar|procure|busque|promo[cç][aã]o|promo[cç][oõ]es|pre[cç]o|not[ií]cia|not[ií]cias|o que est[aá] acontecendo|internet|tavily)\b/i.test(
     String(texto || "")
   );
+}
+
+const BOT_NAME_TOKENS = [
+  process.env.BOT_USERNAME,
+  String(process.env.BOT_EMAIL || "").split("@")[0],
+]
+  .flatMap((value) => {
+    const name = String(value || "").trim();
+    if (!name) return [];
+    const base = name.replace(/\d+$/, "");
+    return base && base !== name ? [name, base] : [name];
+  })
+  .filter(Boolean);
+
+function limparConsultaPesquisa(texto) {
+  let q = String(texto || "").replace(/https?:\/\/\S+/gi, " ");
+
+  for (const name of BOT_NAME_TOKENS) {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    q = q.replace(new RegExp(`\\b${escaped}\\b`, "gi"), " ");
+  }
+
+  q = q
+    .replace(/\b(?:guardi[aã]o|guardiao)\b/gi, " ")
+    .replace(
+      /\b(?:pesquise|pesquisar|pesquisa|procure|procurar|busque|buscar|na internet|internet|tavily|por favor|pra mim|para mim|me|pode|poderia|consegue|conseguir)\b/gi,
+      " "
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+
+  return q || String(texto || "").trim();
+}
+
+function montarConsultaPesquisa(texto) {
+  const limpa = limparConsultaPesquisa(texto);
+  const agora = dataHoraAtual();
+  if (limpa.includes(agora.short)) return limpa;
+
+  if (/\b(proxim[oa]|depois|a partir|seguinte)\b/i.test(limpa)) {
+    return `${limpa} depois de ${agora.short}`;
+  }
+
+  if (
+    /\b(hoje|agora|atual|quando|feriado|not[ií]cia|not[ií]cias|cota[cç][aã]o|pre[cç]o|data)\b/i.test(
+      limpa
+    )
+  ) {
+    return `${limpa} ${agora.short}`;
+  }
+
+  return limpa;
 }
 
 // ---------------- memória curta por usuário ----------------
@@ -482,7 +549,7 @@ export async function pesquisarNaInternet(query) {
   const body = {
     query: q,
     search_depth: "basic",
-    include_answer: false,
+    include_answer: true,
     max_results: 3,
   };
 
@@ -516,6 +583,7 @@ export async function pesquisarNaInternet(query) {
 
     const text = formatarResultadosTavily(response.data || {});
     if (text) {
+      logLine("info", `Tavily: "${q}" -> ${text.length} chars`);
       searchCache.set(cacheKey, { at: Date.now(), text });
       if (searchCache.size > 50) {
         const oldest = searchCache.keys().next().value;
@@ -671,8 +739,8 @@ function respostaSocialFallback(nick, social) {
  * O Nemotron separa o "pensamento" (reasoning_content) da resposta final
  * (content). Só o content vai para o chat do IMVU; o pensamento fica no log.
  */
-async function gerarStreamNvidia(messages) {
-  const completion = await getClient().chat.completions.create({
+async function gerarStreamNvidia(messages, { thinking = true } = {}) {
+  const params = {
     model: aiModelName(),
     messages,
     temperature: 1,
@@ -681,9 +749,11 @@ async function gerarStreamNvidia(messages) {
     stream: true,
     // No SDK JS os campos extras vão no topo do body (equivalente ao
     // extra_body do SDK Python).
-    chat_template_kwargs: { enable_thinking: true },
-    reasoning_budget: REASONING_BUDGET,
-  });
+    chat_template_kwargs: { enable_thinking: thinking },
+  };
+  if (thinking) params.reasoning_budget = REASONING_BUDGET;
+
+  const completion = await getClient().chat.completions.create(params);
 
   let fullResponse = "";
   let reasoningLog = "";
@@ -705,6 +775,14 @@ async function gerarStreamNvidia(messages) {
   if (reasoningLog) {
     logLine("info", `[IA Pensando]: ${reasoningLog}`);
   }
+
+  // O Nemotron pode gastar todo o orçamento pensando e devolver content vazio.
+  // Nesse caso, repete uma vez sem thinking para garantir a resposta.
+  if (!fullResponse && thinking) {
+    logLine("warn", "NVIDIA retornou content vazio com thinking; repetindo sem thinking.");
+    return gerarStreamNvidia(messages, { thinking: false });
+  }
+
   return fullResponse;
 }
 
@@ -774,15 +852,17 @@ export async function gerarResposta(
     socialContext
   );
 
+  const agora = dataHoraAtual();
+  const consultaWeb = explicitSearch ? montarConsultaPesquisa(texto) : "";
   let tavilyResult = "";
   if (explicitSearch) {
-    tavilyResult = await pesquisarNaInternet(texto).catch(() => "");
+    tavilyResult = await pesquisarNaInternet(consultaWeb).catch(() => "");
   }
   const webContext = explicitSearch
     ? tavilyResult || "Busca na internet indisponível no momento."
     : "";
   const userContent = webContext
-    ? `Contexto da web (Tavily): ${webContext}\n\nPergunta: ${texto}`
+    ? `Contexto da web (Tavily, consultado em ${agora.short}; priorize estes dados, mas calcule prazos a partir de ${agora.short}): ${webContext}\n\nPergunta: ${texto}`
     : texto;
 
   const messages = [

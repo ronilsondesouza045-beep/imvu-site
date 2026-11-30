@@ -299,7 +299,7 @@ O Radar tem um cache local (`room_cache`, no mesmo `radar.db`) para responder r�
 
 ### Guardião de Sala (bot de companhia)
 
-A aba **🛡️ Ferramentas para Sala** substituiu o antigo módulo de música. O Guardião usa `@imvu/client` para logar, entrar na sala, escutar o chat e responder com a **API da NVIDIA NIM**. O cérebro fica em `backend/src/aiEngine.js`: ele mantém memória curta por usuário, responde em até 3 frases e usa **streaming** com o modelo Nemotron via endpoint compatível com OpenAI. O modelo separa o raciocínio (`reasoning_content`) da resposta final (`content`); só o `content` vai para o chat. A busca na internet é feita pela **Tavily** e injetada como contexto quando a mensagem pede pesquisa. Sem `NVIDIA_API_KEY` o bot entra na sala mas não conversa.
+A aba **🛡️ Ferramentas para Sala** substituiu o antigo módulo de música. O Guardião usa `@imvu/client` para logar, entrar na sala, escutar o chat e responder com a **API da NVIDIA NIM**. O cérebro fica em `backend/src/aiEngine.js`: ele mantém memória curta por usuário, responde em até 3 frases e usa **streaming** com o modelo Nemotron via endpoint compatível com OpenAI. O modelo separa o raciocínio (`reasoning_content`) da resposta final (`content`); só o `content` vai para o chat. A busca na internet é feita pela **Tavily**: a consulta remove o nome do bot, inclui a data atual e o resultado é injetado como contexto prioritário. O modelo também recebe a data/hora de Brasília para calcular "hoje" e "próximo" sem usar informação velha. Sem `NVIDIA_API_KEY` o bot entra na sala mas não conversa.
 
 **O que ele faz:**
 
