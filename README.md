@@ -288,12 +288,12 @@ Abaixo de 640px o site muda para um layout compacto: hero curto, cards de alvo/s
 
 O Radar tem um cache local (`room_cache`, no mesmo `radar.db`) para responder rápido em salas públicas:
 
-1. O WebSocket `watch` consulta o cache pelo último nick → sala (TTL padrão de 5 min) **antes** de acionar o Tier 1. Se o dado estiver fresco, o card da sala entra na hora com `source: "cache"` e `speed: "instant"`.
-2. Toda descoberta on-demand em sala pública também dá UPSERT no cache.
-3. Com `ENABLE_CRAWLER=true`, um loop em background varre `CRAWLER_BATCH_SIZE` salas públicas por ciclo (10 a cada 5s por padrão), lê o roster e atualiza o cache de cada participante. Em 429 o intervalo triplica (até 60s) e volta ao normal depois.
+1. O WebSocket `watch` consulta o cache pelo último nick → sala (TTL padrão de 5 min) **antes** de acionar o Tier 1. O cache é um **catálogo de última sala vista**: ele não vira sala ativa sozinho. A sala ativa só entra por `current_room`, IMQ ou scan.
+2. Toda descoberta on-demand em sala pública também dá UPSERT no cache e no histórico (`historico_salas`).
+3. Com `ENABLE_CRAWLER=true`, um loop em background varre `CRAWLER_BATCH_SIZE` salas públicas por ciclo (10 a cada 5s por padrão), lê o roster e atualiza o cache + histórico de cada participante. Em 429 o intervalo triplica (até 60s) e volta ao normal depois.
 4. O crawler é opt-in e assíncrono; não bloqueia o Express. O Tier 1–4 continua intacto como fallback quando o cache está vazio ou velho.
 5. Endpoint REST: `GET /api/radar/locate/:nick?wait=15000` responde `{ "source": "cache", "speed": "instant" }` quando o cache está fresco; sem cache, roda o fluxo normal por até `wait` ms.
-6. Antes de exibir o cache, o backend confere `relations.current_room`: se o alvo já mudou de sala, a sala atual vence e o cache antigo é ignorado. Com relação vazia/My Room, o cache só é usado se recente; o painel marca **"Última sala vista (cache)"** em vez de dizer que o alvo está na sala.
+6. Endpoint do catálogo: `GET /api/radar/history/:nick?hours=48&limit=30` lista as últimas salas vistas com `lastSeenAt` e `ageMinutes`. O painel mostra **"Últimas salas vistas"** por nick e continua buscando a sala atual; a sala antiga não entra como ativa/ocupantes.
 
 ### Guardião de Sala (bot de companhia)
 

@@ -14,6 +14,7 @@ import { initGuardianCommands } from "./src/guardianCommands.js";
 import {
   recordTrack as recordVisitTrack,
   visitHistoryStats,
+  listVisits,
 } from "./src/visitHistory.js";
 import { initTelegramBot } from "./src/telegramBot.js";
 import { CinemaService } from "./src/cinema.js";
@@ -346,6 +347,30 @@ function locateOnDemand(nick, timeoutMs) {
     tracker.watch(fake, nick).catch(() => finish(null));
   });
 }
+
+app.get("/api/radar/history/:nick", (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const nick = safeNick(req.params.nick);
+  if (!nick) {
+    res.status(400).json({ ok: false, error: "nick invalido" });
+    return;
+  }
+  const hours = Math.min(Math.max(Number(req.query.hours) || 48, 1), 240);
+  const limit = Math.min(Math.max(Number(req.query.limit) || 30, 1), 100);
+  const rows = listVisits({ nick, hours, limit });
+  const entries = rows.map((row) => {
+    const seen = Date.parse(row.last_seen_at) || 0;
+    return {
+      roomId: row.room_id,
+      roomName: row.room_name || `Sala ${row.room_id}`,
+      privacy: row.privacy || "",
+      enteredAt: row.entered_at,
+      lastSeenAt: row.last_seen_at,
+      ageMinutes: seen > 0 ? Math.max(0, Math.round((Date.now() - seen) / 60_000)) : null,
+    };
+  });
+  res.json({ ok: true, nick, hours, entries });
+});
 
 app.get("/api/radar/locate/:nick", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");

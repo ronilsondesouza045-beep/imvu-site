@@ -3,6 +3,7 @@ import {
   roomCacheDb,
   roomCacheStats,
 } from "./roomCache.js";
+import { recordVisit } from "./visitHistory.js";
 
 /**
  * Crawler de salas publicas (modelo Crawler + Cache).
@@ -185,6 +186,13 @@ export function initCrawler({ guardianBot, tracker, db, log } = {}) {
             roomName: room.name,
           });
           if (wrote) state.stats.users += 1;
+          recordVisit({
+            cid: person?.cid,
+            nick: person?.username || person?.nick,
+            roomId: room.rid,
+            roomName: room.name,
+            privacy: "public",
+          });
         }
 
         if (REQUEST_PAUSE_MS) await sleep(REQUEST_PAUSE_MS);

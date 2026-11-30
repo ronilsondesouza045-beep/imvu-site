@@ -37,6 +37,8 @@
     statusText: "Aguardando",
     watchStartedAt: 0,
     serverStatus: null,
+    catalogNick: "",
+    catalog: [],
   };
 
   const alerts = {
@@ -115,6 +117,9 @@
     alertsInfo: $("#alertsInfo"),
     alertLog: $("#alertLog"),
     clearAlertsLogBtn: $("#clearAlertsLogBtn"),
+    catalogCard: $("#catalogCard"),
+    catalogList: $("#catalogList"),
+    catalogCount: $("#catalogCount"),
     alertCta: $("#alertCta"),
     alertCtaTitle: $("#alertCtaTitle"),
     alertCtaText: $("#alertCtaText"),
@@ -1178,6 +1183,27 @@
         renderTarget();
         break;
 
+      case "last_seen": {
+        const room = message.room;
+        if (!room?.roomId) break;
+        catalogAdd({
+          roomId: room.roomId,
+          roomName: room.name || `Sala ${room.roomId}`,
+          privacy: room.privacy || "public",
+          lastSeenAt: message.lastSeen || message.seenAt || Date.now(),
+          source: "cache",
+          active: false,
+        });
+        if (!state.room) {
+          const age = catalogAgeLabel(message.lastSeen || message.seenAt);
+          setStatus(
+            "loading",
+            `Buscando sala atual... última vista: ${roomDisplayName(room)} (${age})`
+          );
+        }
+        break;
+      }
+
       case "room": {
         const previousRoomId = state.room?.roomId || "";
         const rooms = normalizeRooms(message);
@@ -1199,6 +1225,19 @@
           : Array.isArray(message.occupants)
             ? message.occupants
             : [];
+        for (const entry of state.catalog) entry.active = false;
+        const catalogRooms = rooms.length ? rooms : primary ? [primary] : [];
+        for (const room of catalogRooms) {
+          if (!room?.roomId) continue;
+          catalogAdd({
+            roomId: room.roomId,
+            roomName: roomDisplayName(room),
+            privacy: room.privacy || "",
+            lastSeenAt: Date.now(),
+            source: room.source || "live",
+            active: room.roomId === primary?.roomId,
+          });
+        }
         if (message.target) state.target = message.target;
         renderTarget();
         renderRoom();
@@ -1247,6 +1286,9 @@
         state.room = null;
         state.rooms = [];
         state.occupants = [];
+        for (const item of state.catalog) item.active = false;
+        catalogSave();
+        catalogRender();
         renderRoom();
         renderOccupants();
         alertsRender();
@@ -1261,6 +1303,20 @@
         }
         state.room = state.rooms[0] || null;
         state.occupants = state.room?.occupants || [];
+        for (const item of state.catalog) item.active = false;
+        if (leftRoomId) {
+          const left = state.catalog.find((item) => item.roomId === leftRoomId);
+          if (left) left.lastSeenAt = Number(message.at) || Date.now();
+        }
+        if (state.room?.roomId) {
+          const current = state.catalog.find((item) => item.roomId === state.room.roomId);
+          if (current) {
+            current.active = true;
+            current.lastSeenAt = Date.now();
+          }
+        }
+        catalogSave();
+        catalogRender();
         renderRoom();
         renderOccupants();
         alertsRender();
@@ -1626,6 +1682,169 @@
     );
   }
 
+  // ---------------- catalogo de ultimas salas vistas ----------------
+
+  function catalogStoreKey(nick) {
+    return `radar:lastSeen:${String(nick || "").toLowerCase()}`;
+  }
+
+  function catalogTimeOf(value) {
+    if (typeof value === "number" && Number.isFinite(value)) return value;
+    const raw = String(value || "");
+    if (!raw) return 0;
+    const normalized = raw.includes("T") ? raw : `${raw.replace(" ", "T")}Z`;
+    const ms = Date.parse(normalized);
+    return Number.isFinite(ms) ? ms : 0;
+  }
+
+  function catalogAgeLabel(value) {
+    const ts = catalogTimeOf(value);
+    if (!ts) return "-";
+    const minutes = Math.floor(Math.max(0, Date.now() - ts) / 60_000);
+    if (minutes < 1) return "agora";
+    if (minutes < 60) return `há ${minutes} min`;
+    const hours = Math.floor(minutes / 60);
+    if (hours < 24) return `há ${hours}h`;
+    return `há ${Math.floor(hours / 24)}d`;
+  }
+
+  function catalogSave() {
+    if (!state.catalogNick) return;
+    safeStorage.set(
+      catalogStoreKey(state.catalogNick),
+      JSON.stringify(state.catalog.slice(0, 30))
+    );
+  }
+
+  function catalogLoad(nick) {
+    state.catalogNick = String(nick || "");
+    state.catalog = [];
+    try {
+      const parsed = JSON.parse(safeStorage.get(catalogStoreKey(nick)) || "[]");
+      if (Array.isArray(parsed)) {
+        state.catalog = parsed
+          .filter((item) => /^\d+-\d+$/.test(String(item?.roomId || "")))
+          .map((item) => ({
+            roomId: String(item.roomId),
+            roomName: String(item.roomName || `Sala ${item.roomId}`),
+            privacy: String(item.privacy || ""),
+            source: String(item.source || ""),
+            lastSeenAt: catalogTimeOf(item.lastSeenAt),
+            active: false,
+          }))
+          .slice(0, 30);
+      }
+    } catch {
+      state.catalog = [];
+    }
+    catalogRender();
+  }
+
+  function catalogAdd(entry) {
+    if (!state.catalogNick || !entry?.roomId) return;
+    const roomId = String(entry.roomId);
+    if (!/^\d+-\d+$/.test(roomId)) return;
+    const lastSeenAt = catalogTimeOf(entry.lastSeenAt) || Date.now();
+    const existing = state.catalog.find((item) => item.roomId === roomId);
+    if (existing) {
+      existing.lastSeenAt = Math.max(existing.lastSeenAt || 0, lastSeenAt);
+      if (entry.roomName) existing.roomName = entry.roomName;
+      if (entry.privacy) existing.privacy = entry.privacy;
+      if (entry.source) existing.source = entry.source;
+      existing.active = Boolean(entry.active);
+    } else {
+      state.catalog.push({
+        roomId,
+        roomName: entry.roomName || `Sala ${roomId}`,
+        privacy: entry.privacy || "",
+        source: entry.source || "",
+        lastSeenAt,
+        active: Boolean(entry.active),
+      });
+    }
+    state.catalog.sort((a, b) => (b.lastSeenAt || 0) - (a.lastSeenAt || 0));
+    state.catalog = state.catalog.slice(0, 30);
+    catalogSave();
+    catalogRender();
+  }
+
+  function catalogRender() {
+    const card = els.catalogCard;
+    if (!card) return;
+    const visible = Boolean(state.watching && state.currentNick);
+    card.classList.toggle("hidden", !visible);
+    if (!visible) return;
+    if (els.catalogCount) els.catalogCount.textContent = String(state.catalog.length);
+    const list = els.catalogList;
+    if (!list) return;
+    list.replaceChildren();
+    if (!state.catalog.length) {
+      const empty = document.createElement("div");
+      empty.className = "catalog-empty";
+      empty.textContent = "Nenhuma sala vista ainda. O radar continua procurando...";
+      list.appendChild(empty);
+      return;
+    }
+    for (const entry of state.catalog) {
+      const item = document.createElement("div");
+      item.className = `catalog-item${entry.active ? " is-active" : ""}`;
+      const main = document.createElement("div");
+      main.className = "catalog-main";
+      const name = document.createElement("div");
+      name.className = "catalog-name";
+      name.textContent = entry.roomName || `Sala ${entry.roomId}`;
+      const meta = document.createElement("div");
+      meta.className = "catalog-meta";
+      const privacy = String(entry.privacy || "").toLowerCase() === "private" ? "Privada" : "Pública";
+      meta.textContent = `#${entry.roomId} · ${privacy}${entry.source === "cache" ? " · cache" : ""}`;
+      main.append(name, meta);
+      const age = document.createElement("span");
+      age.className = "catalog-age";
+      age.textContent = entry.active ? "agora" : catalogAgeLabel(entry.lastSeenAt);
+      const open = document.createElement("a");
+      open.className = "catalog-open";
+      open.href = `imvu://room/${entry.roomId}`;
+      open.textContent = "Abrir";
+      item.append(main, age, open);
+      list.appendChild(item);
+    }
+  }
+
+  function catalogFetch(nick) {
+    if (!nick) return;
+    fetch(`${HTTP_BASE}/api/radar/history/${encodeURIComponent(nick)}?hours=48&limit=30`, {
+      cache: "no-store",
+    })
+      .then((response) => response.json())
+      .then((json) => {
+        if (!json?.ok || !Array.isArray(json.entries)) return;
+        if (state.catalogNick !== nick) return;
+        for (const entry of json.entries) {
+          catalogAdd({
+            roomId: entry.roomId,
+            roomName: entry.roomName,
+            privacy: entry.privacy,
+            lastSeenAt: entry.lastSeenAt,
+            source: "history",
+            active: false,
+          });
+        }
+      })
+      .catch(() => {});
+  }
+
+  function catalogReset() {
+    if (state.catalogNick && state.catalog.length) {
+      state.catalog.forEach((item) => {
+        item.active = false;
+      });
+      catalogSave();
+    }
+    state.catalogNick = "";
+    state.catalog = [];
+    catalogRender();
+  }
+
   function isPublicRoom(room) {
     return Boolean(room) && (room.is_public === true || roomTypeOf(room) === "PUBLIC");
   }
@@ -1970,6 +2189,7 @@
     renderOccupants();
     setStatus("idle", "Aguardando");
     document.title = "IMVU Radar — presença em tempo real";
+    catalogReset();
     alertsRender();
   }
 
@@ -1996,6 +2216,8 @@
       els.watchBtn.disabled = true;
       els.watchBtn.textContent = "Buscando...";
     }
+    catalogLoad(nick);
+    catalogFetch(nick);
     alertsRender();
   }
 
@@ -2508,4 +2730,8 @@
       connect();
     }
   }, 25_000);
+
+  setInterval(() => {
+    if (state.watching && state.catalog.length) catalogRender();
+  }, 30_000);
 })();

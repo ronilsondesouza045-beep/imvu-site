@@ -696,6 +696,11 @@ export class RadarTracker {
     if (!track || !this.isActive(track, track.gen)) return false;
     const cachedRid = String(cached.room_id || "");
     const myRoomId = `${track.cid}-1`;
+
+    // O cache e sempre um item de catalogo ("ultima sala vista"), nunca a
+    // sala ativa por si so. A sala ativa so entra por relation/IMQ/scan.
+    this.broadcastCachedLastSeen(track, cached);
+
     let relation = "";
     try {
       relation = await this.api.currentRoom(track.cid, 0);
@@ -705,10 +710,9 @@ export class RadarTracker {
     if (!this.isActive(track, track.gen)) return false;
     if (track.room || track.rooms.size) return true;
 
-    // Mudou de sala: a relation manda mais que o cache.
-    if (relation && relation !== myRoomId && relation !== cachedRid) {
+    if (relation && relation !== myRoomId) {
       this.log.info(
-        `[cache] ${track.nick}: relation atual ${relation}; ignorando cache ${cachedRid}`
+        `[cache] ${track.nick}: relation atual ${relation}; usando sala atual (cache ${cachedRid})`
       );
       this.setRoom(track, relation, { via: "user_relation", gen: track.gen }).catch((error) => {
         this.log.warn(`[cache] ${track.nick}: setRoom(relation) falhou: ${error?.message || error}`);
@@ -717,50 +721,39 @@ export class RadarTracker {
       return true;
     }
 
-    // Relation presa na My Room: o cache publico antigo nao vale.
-    if (relation === myRoomId) {
-      this.log.info(
-        `[cache] ${track.nick}: relation na My Room; cache ${cachedRid} ignorado, busca normal`
-      );
-      this.startSync(track);
-      return false;
-    }
+    // Sem relation confiavel: continua a busca normal. O cache fica no
+    // catalogo e NAO aparece como sala ativa/ocupantes.
+    this.log.info(`[cache] ${track.nick}: relation vazia/My Room; continuando busca`);
+    this.startSync(track);
+    return false;
+  }
 
-    // Relation invisivel: so confia no cache se ele for bem recente.
-    if (!relation) {
-      const rawSeen = String(cached.last_seen || "");
-      const seenMs = rawSeen
-        ? Date.parse(rawSeen.includes("T") ? rawSeen : `${rawSeen.replace(" ", "T")}Z`)
-        : NaN;
-      const ageMs = Number.isFinite(seenMs) ? Date.now() - seenMs : Number.POSITIVE_INFINITY;
-      const trustMs = Math.max(
-        30_000,
-        Number(process.env.CACHE_RELATION_TRUST_MS) || 120_000
-      );
-      if (ageMs > trustMs) {
-        this.log.info(
-          `[cache] ${track.nick}: relation vazia e cache com ${Math.round(ageMs / 1000)}s; busca normal`
-        );
-        this.startSync(track);
-        return false;
-      }
-    }
-
-    this.log.info(
-      `[cache] ${track.nick}: sala ${cachedRid}${cached.room_name ? ` (${cached.room_name})` : ""} instantanea`
-    );
-    this.setRoom(track, cachedRid, {
-      via: "cache",
-      hint: {
-        name: cached.room_name || "",
+  broadcastCachedLastSeen(track, cached) {
+    const rid = String(cached?.room_id || "");
+    if (!/^\d+-\d+$/.test(rid)) return;
+    const name = String(cached.room_name || `Sala ${rid}`).slice(0, 120);
+    const rawSeen = String(cached.last_seen || "");
+    const seenMs = rawSeen
+      ? Date.parse(rawSeen.includes("T") ? rawSeen : `${rawSeen.replace(" ", "T")}Z`)
+      : NaN;
+    this.broadcast(track, {
+      type: "last_seen",
+      target: track.profile,
+      nick: track.nick,
+      room: {
+        roomId: rid,
+        name,
         privacy: "public",
+        privacyLabel: "Pública",
+        is_public: true,
         source: "cache",
+        directLink: `imvu://room/${rid}`,
+        webLink: `https://www.imvu.com/next/chat/room-${rid}/`,
       },
-      gen: track.gen,
-    }).catch((error) => {
-      this.log.warn(`[cache] ${track.nick}: setRoom falhou: ${error?.message || error}`);
+      lastSeen: cached.last_seen || "",
+      seenAt: Number.isFinite(seenMs) ? seenMs : null,
+      at: now(),
     });
-    return true;
   }
 
   emitStatus(track, state, message) {
