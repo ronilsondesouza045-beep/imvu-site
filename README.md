@@ -15,8 +15,6 @@ O backend roda no Render (plano free) com auto-deploy desligado para evitar rest
 git push origin main
 ```
 
-A conta Netlify atual está sem créditos e mantém uma versão antiga; o deploy oficial agora é o GitHub Pages.
-
 O backend foi escrito em Node.js replicando o que o app Android (Kotlin) já faz:
 
 - login na API do IMVU → `sauce` + `cid` + `session_id`
@@ -160,7 +158,7 @@ TAVILY_API_KEY=sua_chave_tavily
 | `MAX_WATCHERS` | limite de navegadores vigiando ao mesmo tempo |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | chaves Web Push (gere com `npx web-push generate-vapid-keys --json`) |
 | `VAPID_SUBJECT` | contato do VAPID, ex. `mailto:seu@email` |
-| `PUBLIC_SITE_URL` | URL pública do frontend usada no clique da notificação (padrão: `https://ronilsondesouza045-beep.github.io/imvu-site`). O antigo `SITE_URL` ainda é lido como fallback, mas o valor legado da Netlify é ignorado. |
+| `PUBLIC_SITE_URL` | URL pública do frontend usada no clique da notificação (padrão: `https://ronilsondesouza045-beep.github.io/imvu-site`). O antigo `SITE_URL` ainda é lido como fallback. |
 | `ALERT_TTL_MS` | quanto tempo um alerta push fica ativo (padrão 2h) |
 | `MAX_ALERTS` | limite de assinaturas push simultâneas (padrão 30) |
 | `TARGET_ROOM_SCAN` | quantas filas `chat-<cid>-1..N` assinar (1–800) |
@@ -454,13 +452,6 @@ window.RADAR_BACKEND = "https://imvu-site-backend.onrender.com";
 5. Deploy. O `vercel.json` já define os headers básicos.
 
 Abra a URL da Vercel. O app conecta em `wss://imvu-site-backend.onrender.com`.
-
-### Frontend na Netlify (alternativa — conta atual sem créditos)
-
-1. Edite `frontend/config.js` com a URL do Render.
-2. Netlify: **Add new site → Import an existing project**.
-3. Base directory: `frontend`. Publish directory: `.`. Build command: vazio.
-4. Deploy. O `netlify.toml` já está pronto. A conta atual está bloqueada por créditos; use o GitHub Pages.
 
 ### Cloudflare Workers?
 
