@@ -1,20 +1,18 @@
 import "dotenv/config";
 import axios from "axios";
-import { GoogleGenerativeAI, SchemaType } from "@google/generative-ai";
+import OpenAI from "openai";
 import { RADAR_STOPWORDS } from "./commandRouter.js";
 
 /**
  * Cérebro do Guardião:
- * - Gemini com Function Calling (tool `pesquisar_na_internet`).
+ * - NVIDIA NIM (Nemotron) via API compatível com OpenAI.
  * - Memória curta por usuário (últimas 5 interações).
  * - Tavily para busca na internet em tempo real.
- * - Cooldown de 5 s por pessoa e throttle global entre chamadas ao Gemini.
+ * - Cooldown de 5 s por pessoa e throttle global entre chamadas à IA.
  */
 
 const SYSTEM_PROMPT =
-  "Você é o Guardião, um assistente de IA super inteligente em uma sala do IMVU. Você é amigável, engraçado e conversa sobre qualquer assunto. Você tem memória do que foi falado. Se o usuário pedir para pesquisar algo na internet (ex: 'pesquise', 'qual a promoção', 'o que está acontecendo'), use a ferramenta de busca e responda com base nos resultados. Responda de forma natural e curta (máximo 3 frases). Só responda quando a mensagem mencionar seu nome ou 'Guardião' e trouxer um assunto. Não mencione a sala ou o IMVU a menos que o usuário pergunte. Nunca invente fatos: se a busca falhar ou não tiver a informação, avise.";
-
-const SOCIAL_TOOL_NAME = "buscar_perfil_social";
+  "Você é o Guardião, um assistente de IA super inteligente em uma sala do IMVU. Você é amigável, engraçado e conversa sobre qualquer assunto. Você tem memória do que foi falado. Se o usuário pedir para pesquisar algo na internet (ex: 'pesquise', 'qual a promoção', 'o que está acontecendo') e o contexto da web for fornecido, responda com base nele. Responda de forma natural e curta (máximo 3 frases). Só responda quando a mensagem mencionar seu nome ou 'Guardião' e trouxer um assunto. Não mencione a sala ou o IMVU a menos que o usuário pergunte. Nunca invente fatos: se a busca falhar ou não tiver a informação, avise.";
 
 const SOCIAL_SYSTEM_RULES =
   "Você tem acesso à internet e deve usá-la para buscar informações sobre usuários quando solicitado. " +
@@ -133,35 +131,33 @@ const INSTAGRAM_GENERIC = new Set([
   "signup",
 ]);
 
-const DEFAULT_MODEL = "gemini-1.5-flash";
-const FALLBACK_MODELS = [
-  "gemini-flash-lite-latest",
-  "gemini-3.5-flash-lite",
-  "gemini-3.8-flash",
-];
+const DEFAULT_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b";
 const REQUEST_TIMEOUT_MS = Math.max(
-  5_000,
-  Number(process.env.GEMINI_TIMEOUT_MS) || 15_000
+  15_000,
+  Number(process.env.NVIDIA_TIMEOUT_MS) || 90_000
 );
 const MAX_TRANSIENT_ATTEMPTS = 2;
 const AI_MIN_INTERVAL_MS = Math.max(
   2_000,
-  Number(process.env.GEMINI_MIN_INTERVAL_MS) || 4_500
+  Number(process.env.NVIDIA_MIN_INTERVAL_MS) || 4_500
 );
-const MAX_HISTORY_MESSAGES = 10; // 5 interações (user + model)
-const TOOL_NAME = "pesquisar_na_internet";
+const MAX_HISTORY_MESSAGES = 10; // 5 interações (user + assistant)
+const MAX_RESPONSE_TOKENS = 4_096;
+const REASONING_BUDGET = 16_384;
+const FOFOCA_MAX_TOKENS = 2_048;
+const FOFOCA_REASONING_BUDGET = 512;
 const TAVILY_URL = "https://api.tavily.com/search";
 const TAVILY_CACHE_TTL = 5 * 60_000;
 
-const apiKey = String(process.env.GEMINI_API_KEY || "").trim();
-const configuredModel = String(process.env.GEMINI_MODEL || "").trim();
-const MODEL_CANDIDATES = [
-  ...new Set([configuredModel || DEFAULT_MODEL, ...FALLBACK_MODELS].filter(Boolean)),
-];
+const apiKey = String(process.env.NVIDIA_API_KEY || "").trim();
+const configuredModel = String(process.env.NVIDIA_MODEL || "").trim();
 const tavilyKey = String(process.env.TAVILY_API_KEY || "").trim();
 
 const isPlaceholderKey =
-  !apiKey || /^cole_sua_chave_aqui$/i.test(apiKey) || /^sua_chave/i.test(apiKey);
+  !apiKey ||
+  /^cole_sua_chave_aqui$/i.test(apiKey) ||
+  /^sua_chave/i.test(apiKey) ||
+  /sua_chave_nova_aqui/i.test(apiKey);
 const isPlaceholderTavily =
   !tavilyKey ||
   /^cole_sua_chave_aqui$/i.test(tavilyKey) ||
@@ -170,8 +166,6 @@ const isPlaceholderTavily =
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let client = null;
-const models = new Map();
-let activeModelIndex = 0;
 let warnedMissingKey = false;
 
 let nextAiSlotAt = 0;
@@ -182,44 +176,16 @@ async function waitForAiSlot() {
   if (wait > 0) await sleep(wait);
 }
 
-const TOOLS = [
-  {
-    functionDeclarations: [
-      {
-        name: TOOL_NAME,
-        description:
-          "Use esta ferramenta quando o usuário pedir para pesquisar algo atual, como notícias, preços de créditos, promoções do IMVU, redes sociais, perfil de alguém ou qualquer informação em tempo real.",
-        parameters: {
-          type: SchemaType.OBJECT,
-          properties: {
-            query: {
-              type: SchemaType.STRING,
-              description: "Texto da busca na internet",
-            },
-          },
-          required: ["query"],
-        },
-      },
-      {
-        name: SOCIAL_TOOL_NAME,
-        description:
-          "Use quando o usuário pedir o Instagram, redes sociais ou o perfil do IMVU de um nick. Retorna o link oficial do IMVU, os @handles do Instagram encontrados e os resultados da busca.",
-        parameters: {
-          type: SchemaType.OBJECT,
-          properties: {
-            nick: {
-              type: SchemaType.STRING,
-              description: "Nick ou nome da pessoa a ser pesquisada",
-            },
-          },
-          required: ["nick"],
-        },
-      },
-    ],
-  },
-];
+function logLine(level, message) {
+  const text = String(message ?? "");
+  if (!text) return;
+  const line = `[ai] ${text}`;
+  if (level === "error") console.error(line);
+  else if (level === "warn") console.warn(line);
+  else console.log(line);
+}
 
-export function isGeminiConfigured() {
+export function isAiConfigured() {
   return !isPlaceholderKey;
 }
 
@@ -227,56 +193,24 @@ export function isTavilyConfigured() {
   return !isPlaceholderTavily;
 }
 
-export function geminiModelName() {
-  return MODEL_CANDIDATES[activeModelIndex] || DEFAULT_MODEL;
+export function aiModelName() {
+  return configuredModel || DEFAULT_MODEL;
 }
 
 function getClient() {
-  if (!client) client = new GoogleGenerativeAI(apiKey);
-  return client;
-}
-
-function getModel(index, systemInstruction = SYSTEM_PROMPT) {
-  const name = MODEL_CANDIDATES[index];
-  if (!name) return null;
-
-  // Prompt base fica em cache. O prompt dinamico (sala + radar) muda a cada
-  // mensagem, então é criado na hora para não vazar memória.
-  if (systemInstruction !== SYSTEM_PROMPT) {
-    return getClient().getGenerativeModel({
-      model: name,
-      systemInstruction,
-      tools: TOOLS,
-      generationConfig: {
-        temperature: 0.9,
-        topP: 0.95,
-        maxOutputTokens: 250,
-      },
+  if (!client) {
+    client = new OpenAI({
+      baseURL: "https://integrate.api.nvidia.com/v1",
+      apiKey,
     });
   }
-
-  if (!models.has(name)) {
-    models.set(
-      name,
-      getClient().getGenerativeModel({
-        model: name,
-        systemInstruction: SYSTEM_PROMPT,
-        tools: TOOLS,
-        generationConfig: {
-          temperature: 0.9,
-          topP: 0.95,
-          maxOutputTokens: 250,
-        },
-      })
-    );
-  }
-  return models.get(name);
+  return client;
 }
 
 function withTimeout(promise, ms) {
   let timer = null;
   const timeout = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`Gemini timeout (${ms}ms)`)), ms);
+    timer = setTimeout(() => reject(new Error(`NVIDIA timeout (${ms}ms)`)), ms);
   });
   return Promise.race([promise, timeout]).finally(() => {
     if (timer) clearTimeout(timer);
@@ -292,13 +226,24 @@ async function sendWithRetry(sendFn) {
     } catch (error) {
       lastError = error;
       const message = error?.message || String(error);
-      if (/\b429\b|quota|resource exhausted|rate limit/i.test(message)) throw error;
-      if (/\b404\b|not found|does not exist|not supported|unsupported/i.test(message)) {
+      const status = Number(error?.status || error?.response?.status || 0);
+      if (
+        status === 429 ||
+        /\b429\b|quota|resource exhausted|rate limit/i.test(message)
+      ) {
         throw error;
       }
-      const transient = /\b503\b|high demand|unavailable|overloaded|timeout/i.test(
-        message
-      );
+      if (
+        status === 404 ||
+        /\b404\b|not found|does not exist|not supported|unsupported/i.test(message)
+      ) {
+        throw error;
+      }
+      const transient =
+        status >= 500 ||
+        /\b5\d\d\b|high demand|unavailable|overloaded|timeout|fetch failed|ECONNRESET|ETIMEDOUT/i.test(
+          message
+        );
       if (transient && attempt < MAX_TRANSIENT_ATTEMPTS) {
         await sleep(900 * attempt);
         continue;
@@ -484,8 +429,8 @@ function salvarHistorico(userId, textoUsuario, resposta) {
   const previous = getHistorico(key);
   const updated = [
     ...previous,
-    { role: "user", parts: [{ text: textoUsuario }] },
-    { role: "model", parts: [{ text: resposta }] },
+    { role: "user", content: textoUsuario },
+    { role: "assistant", content: resposta },
   ].slice(-MAX_HISTORY_MESSAGES);
   historico.set(key, updated);
   if (historico.size > 200) {
@@ -637,7 +582,7 @@ function linkImvu(nick) {
 }
 
 /**
- * Busca Instagram + perfil IMVU. Retorna um contexto pronto para o Gemini
+ * Busca Instagram + perfil IMVU. Retorna um contexto pronto para a IA
  * e os handles encontrados para o fallback sem IA.
  */
 export async function buscarPerfilSocial(rawNick) {
@@ -721,6 +666,48 @@ function respostaSocialFallback(nick, social) {
 
 // ---------------- resposta ----------------
 
+/**
+ * Executa a chamada de chat com streaming na NVIDIA NIM.
+ * O Nemotron separa o "pensamento" (reasoning_content) da resposta final
+ * (content). Só o content vai para o chat do IMVU; o pensamento fica no log.
+ */
+async function gerarStreamNvidia(messages) {
+  const completion = await getClient().chat.completions.create({
+    model: aiModelName(),
+    messages,
+    temperature: 1,
+    top_p: 0.95,
+    max_tokens: MAX_RESPONSE_TOKENS,
+    stream: true,
+    // No SDK JS os campos extras vão no topo do body (equivalente ao
+    // extra_body do SDK Python).
+    chat_template_kwargs: { enable_thinking: true },
+    reasoning_budget: REASONING_BUDGET,
+  });
+
+  let fullResponse = "";
+  let reasoningLog = "";
+  for await (const chunk of completion) {
+    if (!chunk.choices || !chunk.choices[0].delta) continue;
+
+    // Apenas para o log interno. O pensamento nunca vai para o chat do IMVU.
+    const reasoning = chunk.choices[0].delta.reasoning_content;
+    if (reasoning) {
+      reasoningLog += reasoning;
+    }
+
+    // Isso vai para o chat do IMVU.
+    const content = chunk.choices[0].delta.content;
+    if (content) {
+      fullResponse += content;
+    }
+  }
+  if (reasoningLog) {
+    logLine("info", `[IA Pensando]: ${reasoningLog}`);
+  }
+  return fullResponse;
+}
+
 export async function gerarResposta(
   textoUsuario,
   contextoDaSala = null,
@@ -750,7 +737,7 @@ export async function gerarResposta(
   }
 
   // Intenção de perfil/redes sociais: busca o Instagram + link do IMVU
-  // antes de chamar o Gemini. Se a busca falhar, o link do IMVU ainda vai.
+  // antes de chamar a IA. Se a busca falhar, o link do IMVU ainda vai.
   const alvoSocial = detectarBuscaSocial(texto);
   let socialData = null;
   if (alvoSocial) {
@@ -768,11 +755,11 @@ export async function gerarResposta(
     return resposta;
   };
 
-  if (!isGeminiConfigured()) {
+  if (!isAiConfigured()) {
     if (alvoSocial) return fallbackSocial();
     if (!warnedMissingKey) {
       console.warn(
-        "[ai] GEMINI_API_KEY ausente ou ainda com o placeholder; o Guardiao nao vai responder ate configurar."
+        "[ai] NVIDIA_API_KEY ausente ou ainda com a placeholder; o Guardiao nao vai responder ate configurar."
       );
       warnedMissingKey = true;
     }
@@ -786,163 +773,63 @@ export async function gerarResposta(
     radarContexto,
     socialContext
   );
-  let lastError = null;
 
-  for (let index = activeModelIndex; index < MODEL_CANDIDATES.length; index += 1) {
-    const model = getModel(index, systemInstruction);
-    if (!model) continue;
-
-    try {
-      let contents = [
-        ...history,
-        { role: "user", parts: [{ text: texto }] },
-      ];
-      let result = await sendWithRetry(() => model.generateContent({ contents }));
-      let toolUsed = false;
-
-      for (let round = 0; round < 2; round += 1) {
-        const calls = result.response.functionCalls?.() || [];
-        if (!calls.length) break;
-        const modelContent = result.response.candidates?.[0]?.content;
-        if (!modelContent) break;
-        toolUsed = true;
-
-        const parts = [];
-        for (const call of calls) {
-          if (call.name === TOOL_NAME) {
-            const query = String(call.args?.query || texto)
-              .replace(/\s+/g, " ")
-              .trim()
-              .slice(0, 200);
-            const web = await pesquisarNaInternet(query).catch(() => "");
-            parts.push({
-              functionResponse: {
-                name: call.name,
-                response: web
-                  ? { resultados: web }
-                  : { erro: "Busca na internet indisponivel no momento." },
-              },
-            });
-            continue;
-          }
-
-          if (call.name === SOCIAL_TOOL_NAME) {
-            const nick = String(call.args?.nick || alvoSocial || texto)
-              .replace(/^@+/, "")
-              .trim()
-              .slice(0, 64);
-            const social = await buscarPerfilSocial(nick).catch(() => null);
-            parts.push({
-              functionResponse: {
-                name: call.name,
-                response: social
-                  ? { contexto: social.context }
-                  : { erro: "Busca social indisponivel no momento." },
-              },
-            });
-          }
-        }
-        if (!parts.length) break;
-        contents = [...contents, modelContent, { role: "user", parts }];
-        result = await sendWithRetry(() => model.generateContent({ contents }));
-      }
-
-      // Fallback: se o usuário pediu busca e o modelo não chamou a tool.
-      if (explicitSearch && !toolUsed) {
-        const web = await pesquisarNaInternet(texto).catch(() => "");
-        if (web) {
-          contents = [
-            ...contents,
-            {
-              role: "user",
-              parts: [
-                {
-                  text: `Resultados da busca na internet:\n${web}\n\nResponda ao usuário usando esses resultados, em até 3 frases.`,
-                },
-              ],
-            },
-          ];
-          result = await sendWithRetry(() => model.generateContent({ contents }));
-        }
-      }
-
-      const reply = sanitizeReply(result.response.text?.() || "");
-      if (!reply) throw new Error("Gemini retornou resposta vazia");
-
-      let finalReply = reply;
-      if (
-        alvoSocial &&
-        socialData?.link &&
-        !finalReply.includes(socialData.link)
-      ) {
-        const sufixo = ` Perfil no IMVU: ${socialData.link}`;
-        const base = finalReply
-          .slice(0, Math.max(0, 300 - sufixo.length))
-          .trim();
-        finalReply = `${base}${sufixo}`;
-      }
-
-      activeModelIndex = index;
-      salvarHistorico(userKey, texto, finalReply);
-      return finalReply;
-    } catch (error) {
-      lastError = error;
-      const message = error?.message || String(error);
-
-      if (/\b429\b|quota|resource exhausted|rate limit/i.test(message)) {
-        console.warn(`[ai] quota/limite do Gemini atingido: ${message.slice(0, 180)}`);
-        if (alvoSocial) return fallbackSocial();
-        throw new Error(`Gemini sem quota no momento: ${message}`);
-      }
-
-      const modelMissing =
-        /\b404\b|not found|does not exist|not supported|unsupported/i.test(message);
-      if (modelMissing && index + 1 < MODEL_CANDIDATES.length) {
-        console.warn(
-          `[ai] modelo ${MODEL_CANDIDATES[index]} indisponivel; tentando ${MODEL_CANDIDATES[index + 1]}`
-        );
-        continue;
-      }
-
-      console.warn(`[ai] Gemini falhou (${MODEL_CANDIDATES[index]}): ${message}`);
-      if (alvoSocial) return fallbackSocial();
-      throw error;
-    }
+  let tavilyResult = "";
+  if (explicitSearch) {
+    tavilyResult = await pesquisarNaInternet(texto).catch(() => "");
   }
+  const webContext = explicitSearch
+    ? tavilyResult || "Busca na internet indisponível no momento."
+    : "";
+  const userContent = webContext
+    ? `Contexto da web (Tavily): ${webContext}\n\nPergunta: ${texto}`
+    : texto;
 
-  if (alvoSocial) return fallbackSocial();
-  throw new Error(
-    `Gemini indisponivel: ${lastError?.message || "erro desconhecido"}`
-  );
+  const messages = [
+    { role: "system", content: systemInstruction },
+    ...history,
+    { role: "user", content: userContent },
+  ];
+
+  try {
+    const rawReply = await sendWithRetry(() => gerarStreamNvidia(messages));
+    const reply = sanitizeReply(rawReply);
+    if (!reply) throw new Error("NVIDIA retornou resposta vazia");
+
+    let finalReply = reply;
+    if (
+      alvoSocial &&
+      socialData?.link &&
+      !finalReply.includes(socialData.link)
+    ) {
+      const sufixo = ` Perfil no IMVU: ${socialData.link}`;
+      const base = finalReply
+        .slice(0, Math.max(0, 300 - sufixo.length))
+        .trim();
+      finalReply = `${base}${sufixo}`;
+    }
+
+    salvarHistorico(userKey, texto, finalReply);
+    return finalReply;
+  } catch (error) {
+    const message = error?.message || String(error);
+
+    if (/\b429\b|quota|resource exhausted|rate limit/i.test(message)) {
+      console.warn(`[ai] quota/limite da NVIDIA atingido: ${message.slice(0, 180)}`);
+      if (alvoSocial) return fallbackSocial();
+      throw new Error(`NVIDIA sem quota no momento: ${message}`);
+    }
+
+    console.warn(`[ai] NVIDIA falhou (${aiModelName()}): ${message}`);
+    if (alvoSocial) return fallbackSocial();
+    throw error;
+  }
 }
 
 // ---------------- fofoca do detetive ----------------
 
 const FOFOCA_PROMPT =
   "Você é o Detetive, um bot fofoqueiro e dramático de uma sala do IMVU. Gere UMA mensagem curta (no máximo 2 frases), engraçada e dramática, avisando que o alvo entrou na sala. Obrigatoriamente destaque o tipo da sala (My Room, privada ou pública) e, se houver outras pessoas, diga com quem o alvo está usando os nomes fornecidos. Exemplo de tom: '🚨 Ele tá no privado com a Maria!'. Use no máximo 2 emojis (🕵️, 👀, 🚨). Não invente nomes de pessoas que não foram fornecidos. Responda apenas com a mensagem, sem explicações.";
-
-const fofocaModels = new Map();
-
-function getFofocaModel(index) {
-  const name = MODEL_CANDIDATES[index];
-  if (!name) return null;
-  const key = `${name}:fofoca`;
-  if (!fofocaModels.has(key)) {
-    fofocaModels.set(
-      key,
-      getClient().getGenerativeModel({
-        model: name,
-        systemInstruction: FOFOCA_PROMPT,
-        generationConfig: {
-          temperature: 1.0,
-          topP: 0.95,
-          maxOutputTokens: 140,
-        },
-      })
-    );
-  }
-  return fofocaModels.get(key);
-}
 
 function sanitizeFofoca(value) {
   let text = String(value || "")
@@ -958,6 +845,25 @@ function sanitizeFofoca(value) {
   }
   if (text.length > 220) text = text.slice(0, 220).trim();
   return text.replace(/\s+/g, " ").trim();
+}
+
+async function gerarFofocaNvidia(prompt) {
+  const completion = await sendWithRetry(() =>
+    getClient().chat.completions.create({
+      model: aiModelName(),
+      messages: [
+        { role: "system", content: FOFOCA_PROMPT },
+        { role: "user", content: prompt },
+      ],
+      temperature: 1.0,
+      top_p: 0.95,
+      max_tokens: FOFOCA_MAX_TOKENS,
+      stream: false,
+      chat_template_kwargs: { enable_thinking: true },
+      reasoning_budget: FOFOCA_REASONING_BUDGET,
+    })
+  );
+  return completion.choices?.[0]?.message?.content || "";
 }
 
 export async function gerarFofoca({ alvo, sala, privada, ocupantes, tipo } = {}) {
@@ -977,7 +883,7 @@ export async function gerarFofoca({ alvo, sala, privada, ocupantes, tipo } = {})
   const com = people.length ? ` com ${people.join(", ")}` : "";
   const fallback = `🕵️ ${nome} entrou ${onde}${com}! 👀`;
 
-  if (!isGeminiConfigured()) return fallback;
+  if (!isAiConfigured()) return fallback;
 
   const prompt = `Alvo: ${nome}\nSala: ${roomName}\nTipo: ${tipoSala}\nPrivada: ${
     privada ? "sim" : "nao"
@@ -986,28 +892,15 @@ export async function gerarFofoca({ alvo, sala, privada, ocupantes, tipo } = {})
   }`;
 
   let lastError = null;
-  for (let index = activeModelIndex; index < MODEL_CANDIDATES.length; index += 1) {
-    try {
-      const model = getFofocaModel(index);
-      if (!model) continue;
-      const result = await sendWithRetry(() => model.generateContent(prompt));
-      const text = sanitizeFofoca(result.response.text?.() || "");
-      if (text) {
-        activeModelIndex = index;
-        return text;
-      }
-    } catch (error) {
-      lastError = error;
-      const message = error?.message || String(error);
-      const modelMissing =
-        /\b404\b|not found|does not exist|not supported|unsupported/i.test(message);
-      if (modelMissing && index + 1 < MODEL_CANDIDATES.length) continue;
-      break;
-    }
+  try {
+    const text = sanitizeFofoca(await gerarFofocaNvidia(prompt));
+    if (text) return text;
+  } catch (error) {
+    lastError = error;
   }
 
   console.warn(
-    `[ai] fofoca via Gemini indisponivel; usando fallback: ${
+    `[ai] fofoca via NVIDIA indisponivel; usando fallback: ${
       lastError?.message || "sem resposta"
     }`
   );

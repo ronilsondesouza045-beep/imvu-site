@@ -6,9 +6,9 @@ import {
   podeResponder,
   registrarResposta,
   COOLDOWN_MS,
-  isGeminiConfigured,
+  isAiConfigured,
   isTavilyConfigured,
-  geminiModelName,
+  aiModelName,
 } from "./aiEngine.js";
 import {
   ensureSubscription,
@@ -952,7 +952,7 @@ class GuardianBot {
     const userId = String(message.author?.id || message.userId || "");
     if (!userId || userId === this.botCid()) return;
 
-    // Comandos (!) são roteados aqui e nunca vão para o Gemini.
+    // Comandos (!) são roteados aqui e nunca vão para a IA.
     if (text.startsWith("!")) {
       if (typeof this.onCommand !== "function") return;
       try {
@@ -1416,8 +1416,8 @@ class GuardianBot {
       lastWelcomeAt: Math.max(0, ...states.map((state) => state.lastWelcomeAt || 0)),
       lastReplyAt: Math.max(0, ...states.map((state) => state.lastReplyAt || 0)),
       cooldownMs: COOLDOWN_MS,
-      aiConfigured: isGeminiConfigured(),
-      aiModel: geminiModelName(),
+      aiConfigured: isAiConfigured(),
+      aiModel: aiModelName(),
       webSearchConfigured: isTavilyConfigured(),
       sendIntervalMs: MIN_SEND_INTERVAL_MS,
       pendingMessages: 0,
@@ -1485,8 +1485,8 @@ class GuardianBot {
       lastWelcomeAt: state?.lastWelcomeAt || 0,
       lastReplyAt: state?.lastReplyAt || 0,
       cooldownMs: COOLDOWN_MS,
-      aiConfigured: isGeminiConfigured(),
-      aiModel: geminiModelName(),
+      aiConfigured: isAiConfigured(),
+      aiModel: aiModelName(),
       webSearchConfigured: isTavilyConfigured(),
       sendIntervalMs: MIN_SEND_INTERVAL_MS,
       pendingMessages: 0,

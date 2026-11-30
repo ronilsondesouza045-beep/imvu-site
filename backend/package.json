@@ -17,7 +17,6 @@
     "node": ">=22"
   },
   "dependencies": {
-    "@google/generative-ai": "^0.24.1",
     "@imvu/bot": "^0.1.2",
     "@imvu/client": "^0.3.0",
     "@imvu/imq": "^0.1.0",
@@ -28,6 +27,7 @@
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "node-telegram-bot-api": "^2.5.0",
+    "openai": "^7.66.0",
     "web-push": "^4.0.0",
     "ws": "^8.18.0"
   }
