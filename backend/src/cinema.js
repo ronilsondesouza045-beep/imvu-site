@@ -50,9 +50,12 @@ export class CinemaService {
     const logged = await tracker.ensureLogin();
     if (!logged) throw new Error(tracker.api.lastError || "login falhou");
 
-    const [chatEnv, people] = await Promise.all([
+    const [chatEnv, people, roomMeta] = await Promise.all([
       tracker.api.getJson(`/chat/chat-${roomId}`).catch(() => null),
       tracker.api.roster(roomId, 0).catch(() => []),
+      typeof tracker.api.roomMeta === "function"
+        ? tracker.api.roomMeta(roomId).catch(() => null)
+        : Promise.resolve(null),
     ]);
 
     let chatData = null;
@@ -73,6 +76,17 @@ export class CinemaService {
       occupants: new Map(),
       subscription: null,
       refreshTimer: null,
+      meta: {
+        name: String(roomMeta?.name || ""),
+        owner: String(
+          roomMeta?.owner_avatarname ||
+            roomMeta?.owner ||
+            roomMeta?.ownerUsername ||
+            ""
+        ),
+        capacity: Number(roomMeta?.capacity) || 0,
+        occupancy: Number(roomMeta?.occupancy) || 0,
+      },
     };
     for (const occupant of this.occupantsFromPeople(people)) {
       entry.occupants.set(occupant.cid, occupant);
@@ -126,6 +140,7 @@ export class CinemaService {
       chat: Boolean(entry.subscription),
       occupants: [...entry.occupants.values()],
       total: entry.occupants.size,
+      room: entry.meta,
       at: Date.now(),
     });
     for (const message of entry.recent) wsClient.send(message);

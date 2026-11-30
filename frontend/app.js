@@ -1245,6 +1245,8 @@
             lastSeenAt: Date.now(),
             source: room.source || "live",
             active: room.roomId === primary?.roomId,
+            owner: room.owner || "",
+            capacity: Number(room.capacity) || 0,
             occupants: Array.isArray(room.occupants) ? room.occupants : [],
             liveTotal: Number.isFinite(Number(room.total))
               ? Number(room.total)
@@ -1535,6 +1537,11 @@
         entry.liveTotal = Number.isFinite(Number(message.total))
           ? Number(message.total)
           : entry.occupants.length;
+        if (message.room) {
+          if (message.room.name) entry.roomName = message.room.name;
+          if (message.room.owner) entry.owner = message.room.owner;
+          if (Number(message.room.capacity)) entry.capacity = Number(message.room.capacity);
+        }
         catalogRender();
         break;
       }
@@ -1837,6 +1844,8 @@
             roomName: String(item.roomName || `Sala ${item.roomId}`),
             privacy: String(item.privacy || ""),
             source: String(item.source || ""),
+            owner: String(item.owner || ""),
+            capacity: Number(item.capacity) || 0,
             lastSeenAt: catalogTimeOf(item.lastSeenAt),
             active: false,
             observing: false,
@@ -1862,6 +1871,8 @@
       if (entry.roomName) existing.roomName = entry.roomName;
       if (entry.privacy) existing.privacy = entry.privacy;
       if (entry.source) existing.source = entry.source;
+      if (entry.owner) existing.owner = entry.owner;
+      if (Number(entry.capacity)) existing.capacity = Number(entry.capacity);
       existing.active = Boolean(entry.active);
       if (Array.isArray(entry.occupants)) {
         existing.occupants = entry.occupants;
@@ -1877,6 +1888,8 @@
         roomName: entry.roomName || `Sala ${roomId}`,
         privacy: entry.privacy || "",
         source: entry.source || "",
+        owner: entry.owner || "",
+        capacity: Number(entry.capacity) || 0,
         lastSeenAt,
         active: Boolean(entry.active),
         observing: false,
@@ -1901,80 +1914,118 @@
     const visible = Boolean(state.watching && state.currentNick);
     card.classList.toggle("hidden", !visible);
     if (!visible) return;
-    if (els.catalogCount) els.catalogCount.textContent = String(state.catalog.length);
     const list = els.catalogList;
     if (!list) return;
     syncCatalogObservers();
+    const entries = state.catalog.filter((entry) => !entry.active);
+    if (els.catalogCount) els.catalogCount.textContent = String(entries.length);
+    const scrollLeft = list.scrollLeft;
     list.replaceChildren();
-    if (!state.catalog.length) {
+    if (!entries.length) {
       const empty = document.createElement("div");
       empty.className = "catalog-empty";
-      empty.textContent = "Nenhuma sala vista ainda. O radar continua procurando...";
+      empty.textContent = "Nenhuma sala anterior ainda. O radar continua procurando...";
       list.appendChild(empty);
       return;
     }
-    for (const entry of state.catalog) {
-      const occupants = Array.isArray(entry.occupants) ? entry.occupants : [];
-      const live = Boolean(entry.active || entry.observing);
-      const total = Number.isFinite(Number(entry.liveTotal))
-        ? Number(entry.liveTotal)
-        : occupants.length;
-      const item = document.createElement("div");
-      item.className = `catalog-item${entry.active ? " is-active" : ""}`;
-      const top = document.createElement("div");
-      top.className = "catalog-top";
-      const main = document.createElement("div");
-      main.className = "catalog-main";
-      const name = document.createElement("div");
-      name.className = "catalog-name";
-      name.textContent = entry.roomName || `Sala ${entry.roomId}`;
-      const meta = document.createElement("div");
-      meta.className = "catalog-meta";
-      const privacy =
-        String(entry.privacy || "").toLowerCase() === "private" ? "Privada" : "Pública";
-      const liveText = live
-        ? `${total} ${total === 1 ? "pessoa" : "pessoas"} agora`
-        : "";
-      meta.textContent = `#${entry.roomId} · ${privacy}${
-        entry.source === "cache" ? " · cache" : ""
-      }${entry.unavailable ? " · sem acesso" : ""}${liveText ? ` · ${liveText}` : ""}`;
-      main.append(name, meta);
-      const age = document.createElement("span");
-      age.className = "catalog-age";
-      age.textContent = entry.active ? "agora" : catalogAgeLabel(entry.lastSeenAt);
-      const open = document.createElement("a");
-      open.className = "catalog-open";
-      open.href = `imvu://room/${entry.roomId}`;
-      open.textContent = "Abrir";
-      top.append(main, age, open);
-      item.append(top);
-
-      if (live) {
-        const roster = document.createElement("div");
-        roster.className = "room-roster catalog-roster";
-        const shown = occupants.slice(0, 12);
-        for (const person of shown) {
-          const chip = document.createElement("span");
-          chip.className = `room-roster-chip${
-            String(person.cid) === String(state.target?.cid) ? " is-target" : ""
-          }`;
-          chip.title = person.displayName || person.username || "";
-          chip.appendChild(createAvatar(person, "room-roster-avatar"));
-          const nick = document.createElement("span");
-          nick.textContent = person.displayName || person.username || person.cid || "?";
-          chip.appendChild(nick);
-          roster.appendChild(chip);
-        }
-        if (!shown.length) {
-          const empty = document.createElement("span");
-          empty.className = "room-roster-empty";
-          empty.textContent = entry.observing ? "vazia agora" : "sem ocupantes visíveis";
-          roster.appendChild(empty);
-        }
-        item.append(roster);
-      }
-      list.appendChild(item);
+    for (const entry of entries) {
+      list.appendChild(buildCatalogCard(entry));
     }
+    list.scrollLeft = scrollLeft;
+  }
+
+  function buildCatalogCard(entry) {
+    const roomId = String(entry.roomId);
+    const isPrivate = String(entry.privacy || "").toLowerCase() === "private";
+    const meta = isPrivate ? ROOM_TYPE_META.PRIVATE : ROOM_TYPE_META.PUBLIC;
+    const card = document.createElement("article");
+    card.className = `room-card room-card-${isPrivate ? "private" : "public"} catalog-card`;
+    card.dataset.roomId = roomId;
+
+    const head = document.createElement("div");
+    head.className = "room-card-head";
+    const title = document.createElement("h3");
+    title.className = "font-display room-card-name";
+    title.textContent = entry.roomName || `Sala ${roomId}`;
+    head.append(title, makeBadge(meta.label, meta.className));
+
+    const info = document.createElement("div");
+    info.className = "mono room-card-meta";
+    const occupants = Array.isArray(entry.occupants) ? entry.occupants : [];
+    const live = Boolean(entry.active || entry.observing);
+    const total = Number.isFinite(Number(entry.liveTotal))
+      ? Number(entry.liveTotal)
+      : occupants.length;
+    const bits = [
+      `#${roomId}`,
+      isPrivate ? "Privada" : "Pública",
+      entry.active ? "agora" : catalogAgeLabel(entry.lastSeenAt),
+    ];
+    if (entry.owner) bits.push(`dono ${entry.owner}`);
+    if (entry.source === "cache") bits.push("cache");
+    if (entry.unavailable) bits.push("sem acesso");
+    if (live) {
+      if (Number(entry.capacity) > 0) {
+        bits.push(`${total} / cap. ${entry.capacity} na sala`);
+      } else {
+        bits.push(`${total} ${total === 1 ? "pessoa" : "pessoas"} agora`);
+      }
+    }
+    info.textContent = bits.join(" · ");
+
+    const actions = document.createElement("div");
+    actions.className = "room-card-actions";
+    const directLink = `imvu://room/${roomId}`;
+    const webLink = `https://www.imvu.com/next/chat/room-${roomId}/`;
+    const open = document.createElement("a");
+    open.className = "btn-primary room-card-btn";
+    open.href = directLink;
+    open.textContent = "Abrir no IMVU";
+    const web = document.createElement("a");
+    web.className = "btn-ghost room-card-btn";
+    web.href = webLink;
+    web.target = "_blank";
+    web.rel = "noopener";
+    web.textContent = "Abrir na web";
+    const copy = document.createElement("button");
+    copy.type = "button";
+    copy.className = "btn-ghost room-card-btn room-copy-btn";
+    copy.dataset.link = directLink;
+    copy.textContent = "Copiar link";
+    actions.append(open, web, copy);
+
+    const link = document.createElement("div");
+    link.className = "room-card-link mono";
+    link.textContent = readableLink(directLink);
+
+    card.append(head, info, actions, link);
+
+    if (live) {
+      const roster = document.createElement("div");
+      roster.className = "room-roster";
+      const shown = occupants.slice(0, 12);
+      for (const person of shown) {
+        const chip = document.createElement("span");
+        chip.className = `room-roster-chip${
+          String(person.cid) === String(state.target?.cid) ? " is-target" : ""
+        }`;
+        chip.title = person.displayName || person.username || "";
+        chip.appendChild(createAvatar(person, "room-roster-avatar"));
+        const nick = document.createElement("span");
+        nick.textContent = person.displayName || person.username || person.cid || "?";
+        chip.appendChild(nick);
+        roster.appendChild(chip);
+      }
+      if (!shown.length) {
+        const empty = document.createElement("span");
+        empty.className = "room-roster-empty";
+        empty.textContent = entry.observing ? "vazia agora" : "sem ocupantes visíveis";
+        roster.appendChild(empty);
+      }
+      card.appendChild(roster);
+    }
+
+    return card;
   }
 
   function syncCatalogObservers() {
@@ -2484,6 +2535,11 @@
   });
 
   els.roomsList?.addEventListener("click", (event) => {
+    const button = event.target.closest(".room-copy-btn");
+    if (!button) return;
+    copyText(button.dataset.link || "", "Link copiado");
+  });
+  els.catalogList?.addEventListener("click", (event) => {
     const button = event.target.closest(".room-copy-btn");
     if (!button) return;
     copyText(button.dataset.link || "", "Link copiado");

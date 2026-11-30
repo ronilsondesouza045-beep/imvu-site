@@ -698,11 +698,31 @@ kbd {
 
 .catalog-list {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
+  flex-direction: row;
+  gap: 10px;
+  padding: 2px 2px 10px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+
+.catalog-list::-webkit-scrollbar {
+  height: 6px;
+}
+
+.catalog-list::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.catalog-card {
+  flex: 0 0 min(420px, 88vw);
+  scroll-snap-align: start;
 }
 
 .catalog-empty {
+  flex: 1 0 100%;
   padding: 14px;
   border: 1px dashed rgba(255, 255, 255, 0.08);
   border-radius: 12px;
