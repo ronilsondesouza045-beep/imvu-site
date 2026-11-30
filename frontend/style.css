@@ -4262,6 +4262,7 @@ body[data-view="look"] .alert-cta {
 
   #watchForm {
     flex-direction: row !important;
+    flex-wrap: wrap !important;
     align-items: stretch !important;
     margin-top: 8px !important;
     gap: 6px !important;
@@ -4302,11 +4303,12 @@ body[data-view="look"] .alert-cta {
   }
 
   #stopBtn {
-    width: auto !important;
-    min-width: 48px !important;
+    flex: 1 1 100% !important;
+    width: 100% !important;
+    min-width: 0 !important;
     min-height: 40px !important;
     padding: 8px 10px !important;
-    font-size: 11px !important;
+    font-size: 12px !important;
   }
 
   #mainCards {
