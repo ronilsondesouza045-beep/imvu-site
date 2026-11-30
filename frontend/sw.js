@@ -1,6 +1,6 @@
 ﻿/* IMVU Radar - service worker: cache do app + Web Push */
 
-const CACHE_NAME = 'imvu-radar-v19';
+const CACHE_NAME = 'imvu-radar-v20';
 const urlsToCache = [
   '/imvu-site/',
   '/imvu-site/index.html',

@@ -4310,15 +4310,21 @@ body[data-view="look"] .alert-cta {
   }
 
   #mainCards {
-    grid-template-columns: minmax(0, 0.82fr) minmax(0, 1.18fr) !important;
-    gap: 7px !important;
-    margin-top: 7px !important;
+    grid-template-columns: minmax(0, 1fr) !important;
+    gap: 10px !important;
+    margin-top: 10px !important;
     align-items: stretch !important;
   }
 
   #mainCards > .card {
-    padding: 8px !important;
-    border-radius: 12px !important;
+    padding: 12px !important;
+    border-radius: 14px !important;
+  }
+
+  #targetStats {
+    display: grid !important;
+    margin-top: 10px !important;
+    gap: 7px !important;
   }
 
   #targetEmpty {
@@ -4327,14 +4333,14 @@ body[data-view="look"] .alert-cta {
 
   #targetEmptyTitle,
   #roomEmptyTitle {
-    font-size: 10px !important;
+    font-size: 12px !important;
   }
 
   #targetEmptyText,
   #roomEmptyText {
     max-width: none !important;
-    font-size: 8px !important;
-    line-height: 1.3 !important;
+    font-size: 10px !important;
+    line-height: 1.4 !important;
   }
 
   #roomEmpty {
@@ -4348,32 +4354,32 @@ body[data-view="look"] .alert-cta {
   }
 
   #mainCards + section.card {
-    margin-top: 7px !important;
-    padding: 9px !important;
+    margin-top: 10px !important;
+    padding: 12px !important;
   }
 
   .occupants-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
-    gap: 5px !important;
-    margin-top: 7px !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+    margin-top: 10px !important;
   }
 
   .occupant-card {
-    gap: 5px !important;
-    padding: 5px !important;
+    gap: 8px !important;
+    padding: 9px !important;
   }
 
   .occupant-avatar {
-    width: 32px !important;
-    height: 32px !important;
+    width: 40px !important;
+    height: 40px !important;
   }
 
   .occupant-name {
-    font-size: 9px !important;
+    font-size: 11.5px !important;
   }
 
   .occupant-user {
-    font-size: 7px !important;
+    font-size: 9px !important;
   }
 }
 

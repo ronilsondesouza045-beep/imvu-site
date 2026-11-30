@@ -278,7 +278,7 @@ O backend guarda as assinaturas em memória. Se o backend reiniciar, reative os 
 
 ### Mobile
 
-Abaixo de 640px o site muda para um layout compacto: hero curto, cards de alvo/sala lado a lado, ocupantes em 3 colunas e painel de alertas como bottom sheet. Tudo cabe na tela do celular sem precisar descer para ver sala e ocupantes. Ao clicar em **Vigiar**, uma barra fixa oferece ativar o push 24h em um toque, já personalizada com o nick monitorado. O painel **Alertas** usa o mesmo conteúdo no desktop e no celular: cabeçalho fixo, corpo rolável, histórico de avisos com data/hora e botão **Limpar**.
+Abaixo de 640px o site muda para um layout compacto: hero curto, cards de alvo/sala empilhados em uma coluna, ocupantes em 2 colunas e painel de alertas como bottom sheet. Nada fica cortado ou sobreposto; a página rola normalmente. Ao clicar em **Vigiar**, uma barra fixa oferece ativar o push 24h em um toque, já personalizada com o nick monitorado. O painel **Alertas** usa o mesmo conteúdo no desktop e no celular: cabeçalho fixo, corpo rolável, histórico de avisos com data/hora e botão **Limpar**.
 
 ### Guardião de Sala (bot de companhia)
 
