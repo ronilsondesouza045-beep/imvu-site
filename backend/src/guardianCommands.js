@@ -20,7 +20,7 @@ import {
  * - `!historico` lista as ultimas salas vistas pelo radar.
  *
  * O radar automatico (perguntas como "onde esta o ir0ni?") usa as mesmas
- * funcoes e devolve um contexto curto para o Gemini montar a resposta.
+ * funcoes e devolve um contexto curto para a IA montar a resposta.
  */
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -842,7 +842,7 @@ async function radarForNick(nick) {
 }
 
 /**
- * Chamado pelo GuardianBot antes de enviar a mensagem para o Gemini.
+ * Chamado pelo GuardianBot antes de enviar a mensagem para a IA.
  * Retorna "" quando a mensagem nao parece uma pergunta sobre alguem.
  */
 async function buildRadarContext(text) {

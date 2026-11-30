@@ -7,7 +7,8 @@
     buildCommand: npm install --omit=dev
     startCommand: npm start
     healthCheckPath: /health
-    # Deploy oficial agora e Fly.io (backend/fly.toml).
+    # Deploy oficial: Render. Auto-deploy fica desligado de proposito
+    # (cada restart forca um novo login no IMVU); dispare manualmente.
     autoDeploy: false
     envVars:
       - key: NODE_VERSION
@@ -42,10 +43,10 @@
         value: "394019688-1"
       - key: GUARDIAN_COOLDOWN_MS
         value: "5000"
-      - key: GEMINI_API_KEY
+      - key: NVIDIA_API_KEY
         sync: false
-      - key: GEMINI_MODEL
-        value: "gemini-flash-lite-latest"
+      - key: NVIDIA_MODEL
+        value: "nvidia/nemotron-3.5-lightning-30b-a3b"
       - key: TAVILY_API_KEY
         sync: false
       - key: TELEGRAM_TOKEN

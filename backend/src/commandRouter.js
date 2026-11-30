@@ -2,7 +2,7 @@
  * Roteador de comandos do chat + gatilho de perguntas sobre pessoas.
  *
  * Regras:
- * - Toda mensagem que comeca com "!" e comando e nunca vai para o Gemini.
+ * - Toda mensagem que comeca com "!" e comando e nunca vai para a IA.
  * - Mensagens normais que parecem "onde esta X" / "quem e X" acionam o radar
  *   em segundo plano e o resultado e injetado no contexto da IA.
  */

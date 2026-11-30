@@ -45,7 +45,7 @@ imvu-site/
 │  │  ├─ imvu.js         # REST do IMVU (login, resolve, sala, roster, avatar)
 │  │  ├─ imq.js          # IMQ (connect, subscribe, unsubscribe, presença)
 │  │  ├─ tracker.js      # rastreador de presença
-│  │  ├─ aiEngine.js     # IA do Guardião via Gemini + Tavily
+│  │  ├─ aiEngine.js     # IA do Guardião via NVIDIA NIM + Tavily
 │  │  ├─ subscriptions.js# assinatura do Guardião no SQLite
 │  │  ├─ detective.js    # Modo Detetive (multi-tenant)
 │  │  └─ guardianBot.js  # bot de companhia (@imvu/client)
@@ -136,9 +136,9 @@ BOT_ALLOW_SAME_ACCOUNT=0
 BOT_SEND_INTERVAL_MS=1500
 GUARDIAN_COOLDOWN_MS=5000
 GUARDIAN_TRIAL_HOURS=720
-# IA do Guardião (Google AI Studio)
-GEMINI_API_KEY=sua_chave_gemini
-GEMINI_MODEL=gemini-flash-lite-latest
+# IA do Guardião (NVIDIA NIM)
+NVIDIA_API_KEY=nvapi-sua_chave_nova_aqui
+NVIDIA_MODEL=nvidia/nemotron-3.5-lightning-30b-a3b
 TAVILY_API_KEY=sua_chave_tavily
 ```
 
@@ -150,9 +150,11 @@ TAVILY_API_KEY=sua_chave_tavily
 | `BOT_SEND_INTERVAL_MS` | intervalo mínimo entre mensagens do bot (padrão 1500 ms) |
 | `GUARDIAN_COOLDOWN_MS` | intervalo mínimo entre respostas para a mesma pessoa (padrão 5000 ms) |
 | `GUARDIAN_TRIAL_HOURS` | duração da ativação/renovação da assinatura da sala (padrão 720 h) |
-| `GEMINI_API_KEY` | chave do Google AI Studio usada pelo cérebro do Guardião |
-| `GEMINI_MODEL` | modelo Gemini (padrão `gemini-flash-lite-latest`, rápido e gratuito; 1.5/2.5 foram aposentados e o 3.8 full pode ficar em 503 de alta demanda — há fallback para `gemini-3.5-flash-lite` e `gemini-3.8-flash`) |
-| `TAVILY_API_KEY` | chave gratuita da Tavily (https://tavily.com) usada pela tool `pesquisar_na_internet` |
+| `NVIDIA_API_KEY` | chave da NVIDIA NIM (https://build.nvidia.com) usada pelo cérebro do Guardião |
+| `NVIDIA_MODEL` | modelo NVIDIA NIM (padrão `nvidia/nemotron-3.5-lightning-30b-a3b`); a resposta usa streaming e separa `reasoning_content` (log interno) de `content` (chat) |
+| `NVIDIA_TIMEOUT_MS` | tempo máximo da resposta da IA em ms (padrão 90000) |
+| `NVIDIA_MIN_INTERVAL_MS` | intervalo global mínimo entre chamadas à IA em ms (padrão 4500) |
+| `TAVILY_API_KEY` | chave gratuita da Tavily (https://tavily.com) usada nas buscas de contexto |
 | `CORS_ORIGIN` | `*` ou lista de origens separadas por vírgula |
 | `MAX_WATCHERS` | limite de navegadores vigiando ao mesmo tempo |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | chaves Web Push (gere com `npx web-push generate-vapid-keys --json`) |
@@ -297,7 +299,7 @@ O Radar tem um cache local (`room_cache`, no mesmo `radar.db`) para responder r�
 
 ### Guardião de Sala (bot de companhia)
 
-A aba **🛡️ Ferramentas para Sala** substituiu o antigo módulo de música. O Guardião usa `@imvu/client` para logar, entrar na sala, escutar o chat e responder com a **API do Google Gemini**. O cérebro fica em `backend/src/aiEngine.js`: ele mantém memória curta por usuário, usa **Function Calling** (`pesquisar_na_internet`) e responde em até 3 frases. A busca na internet é feita pela **Tavily**. O modelo `gemini-1.5-flash` foi aposentado pelo Google; o padrão efetivo é `gemini-flash-lite-latest` (o código tenta o 1.5 primeiro e faz fallback automático). Sem `GEMINI_API_KEY` o bot entra na sala mas não conversa.
+A aba **🛡️ Ferramentas para Sala** substituiu o antigo módulo de música. O Guardião usa `@imvu/client` para logar, entrar na sala, escutar o chat e responder com a **API da NVIDIA NIM**. O cérebro fica em `backend/src/aiEngine.js`: ele mantém memória curta por usuário, responde em até 3 frases e usa **streaming** com o modelo Nemotron via endpoint compatível com OpenAI. O modelo separa o raciocínio (`reasoning_content`) da resposta final (`content`); só o `content` vai para o chat. A busca na internet é feita pela **Tavily** e injetada como contexto quando a mensagem pede pesquisa. Sem `NVIDIA_API_KEY` o bot entra na sala mas não conversa.
 
 **O que ele faz:**
 
@@ -305,8 +307,8 @@ A aba **🛡️ Ferramentas para Sala** substituiu o antigo módulo de música. 
 - **Só responde quando é chamado pelo nome:** a mensagem precisa mencionar o login/display do bot (ex.: `tropinha1` ou `tropinha`) ou `Guardião` e trazer um assunto. Conversas paralelas da sala são ignoradas.
 - Responde a **qualquer assunto** no chat: conhecimento geral, tecnologia, matemática, conselhos, piadas, histórias e atualidades. Não fica preso a assuntos da sala.
 - **Memória curta:** guarda as últimas **5 interações** por usuário (10 mensagens) para manter o contexto. A memória é em RAM; zera quando o backend reinicia.
-- **Function Calling + Tavily:** quando o usuário pede algo atual (notícias, preços, promoções do IMVU, "pesquise"), o Gemini chama `pesquisar_na_internet`; o backend consulta a Tavily e devolve os **3 principais resultados** para o modelo formular a resposta.
-- **Anti-flood:** no máximo uma resposta a cada **5 s por pessoa** (`GUARDIAN_COOLDOWN_MS`), uma fila global com intervalo mínimo de **1500 ms** entre mensagens (`BOT_SEND_INTERVAL_MS`) e um intervalo global de **4,5 s** entre chamadas ao Gemini para não estourar a cota free.
+- **Busca web (Tavily):** quando o usuário pede algo atual (notícias, preços, promoções do IMVU, "pesquise"), o backend consulta a Tavily e injeta os **3 principais resultados** no contexto do modelo, que formula a resposta. Não há function calling: a busca é feita antes da chamada da IA.
+- **Anti-flood:** no máximo uma resposta a cada **5 s por pessoa** (`GUARDIAN_COOLDOWN_MS`), uma fila global com intervalo mínimo de **1500 ms** entre mensagens (`BOT_SEND_INTERVAL_MS`) e um intervalo global de **4,5 s** entre chamadas à NVIDIA NIM (`NVIDIA_MIN_INTERVAL_MS`) para não estourar a cota.
 - Mantém a presença com o keepalive de 45 s do IMQ e **reentra automaticamente** se cair (com backoff), enquanto a assinatura da sala estiver ativa.
 - Persiste a sala ativa no SQLite (`guardiao_estado`) e **retoma sozinho após restart/deploy** do backend, desde que a assinatura continue válida.
 - **Sala fixa (auto-join):** com `GUARDIAN_AUTO_ROOM` definido (padrão `394019688-1`, My Room da conta `tropinha2`), o bot entra sozinho nessa sala no boot e volta com backoff se o login/join falhar. Use vazio para desativar.
@@ -322,6 +324,8 @@ A aba **🛡️ Ferramentas para Sala** substituiu o antigo módulo de música. 
 | `!historico [nick]` | Mostra até 10 salas recentes, com “há 2h”, “há 1h” quando o backend observou a visita. |
 
 O `!historico` cruza três fontes: a tabela `historico_salas` (alimentada pelo índice de salas públicas a cada 3 min e pelo tracker dos alvos vigiados), a tabela antiga de visitas e o `recent_rooms` do IMVU. O IMVU só entrega `recent_rooms` para a própria conta logada (o rastreador), então para os outros nicks o histórico cresce conforme o backend vê a pessoa nas salas públicas ou enquanto ela está sendo vigiada.
+
+**IA (NVIDIA NIM):** crie uma API key em https://build.nvidia.com/ e defina `NVIDIA_API_KEY` no `backend/.env` e nas variáveis de ambiente do Render (serviço `imvu-site-backend`). O modelo padrão é `nvidia/nemotron-3.5-lightning-30b-a3b` e pode ser trocado por `NVIDIA_MODEL`. Sem a chave, o bot entra na sala mas não conversa.
 
 **Busca na internet (Tavily):** crie uma conta gratuita em https://tavily.com, copie a API key em **Dashboard → API Keys** e defina `TAVILY_API_KEY` no `backend/.env` e nas variáveis de ambiente do Render (serviço `imvu-site-backend`). Sem a chave, o bot conversa normalmente mas avisa que não conseguiu pesquisar. O free tier da Tavily inclui 1.000 buscas/mês; o engine faz cache de 5 min por query.
 
@@ -366,7 +370,7 @@ A aba **🛡️ Ferramentas para Sala** tem duas seções separadas: **Ativar Gu
 - **Participantes ao vivo (IMQ):** quando o alvo está na mesma sala do Guardião, o relatório usa os participantes do `ChatSession` (observador IMQ), não o roster REST — que em My Room/privada costuma vir 403/vazio. É assim que “com quem/sozinho” reflete a sala de verdade.
 - **Entrada/saída/movimento:** o Detetive assina os eventos `join`, `leave` e `seat` do ChatSession. Quando alguém entra no My Room, o bot manda no chat o nome, o link do perfil (`https://www.imvu.com/next/u/<nick>/`) e o relatório atualizado (“com Fulano, total X”). Quando sai, atualiza para “sozinho”. Quando muda de assento, avisa o movimento.
 - **Tipo da sala:** My Room é reconhecido por `-1`, nome “My Room” ou `room_type` `my_room`; sala privada de terceiro continua **Privada**; clube público aparece **Pública**.
-- **A cada mudança de sala**, o bot envia o relatório atualizado e depois a fofoca dramática do Gemini. Se o Gemini falhar ou estourar a cota, a fofoca usa um fallback.
+- **A cada mudança de sala**, o bot envia o relatório atualizado e depois a fofoca dramática gerada pela NVIDIA NIM. Se a NVIDIA falhar ou estourar a cota, a fofoca usa um fallback.
 - Tudo é enviado **apenas** para a sala do dono (`guardianBot.sendToRoom`). Se o bot não estiver nessa sala, não envia.
 
 **Tutorial no site:**
