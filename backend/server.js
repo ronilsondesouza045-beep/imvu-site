@@ -974,7 +974,10 @@ async function autoRoomTick() {
     );
   } else {
     try {
-      await guardianBot.join(AUTO_ROOM_ID, { modo: "guardiao" });
+      await guardianBot.join(AUTO_ROOM_ID, {
+        modo: "guardiao",
+        ownerClientId: "system",
+      });
       autoRoomRetryMs = AUTO_ROOM_BASE_MS;
       log.info(`[guardian] auto-join: bot na sala fixa ${AUTO_ROOM_ID}`);
     } catch (error) {

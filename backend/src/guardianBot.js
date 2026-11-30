@@ -454,7 +454,9 @@ class GuardianBot {
       state.joining = false;
       state.rejoining = false;
       state.lastError = "";
-      if (!state.ownerClientId && requester) state.ownerClientId = requester;
+      const forcedOwner = clean(ownerClientId);
+      if (forcedOwner) state.ownerClientId = forcedOwner;
+      else if (!state.ownerClientId && requester) state.ownerClientId = requester;
       if (!resume) state.subscription = ensureSubscription(id);
       setGuardianRoom(id, state.ownerClientId || "");
       return this.statusForRoom(id, requester);
