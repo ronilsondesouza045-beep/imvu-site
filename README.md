@@ -293,6 +293,7 @@ O Radar tem um cache local (`room_cache`, no mesmo `radar.db`) para responder r�
 3. Com `ENABLE_CRAWLER=true`, um loop em background varre `CRAWLER_BATCH_SIZE` salas públicas por ciclo (10 a cada 5s por padrão), lê o roster e atualiza o cache de cada participante. Em 429 o intervalo triplica (até 60s) e volta ao normal depois.
 4. O crawler é opt-in e assíncrono; não bloqueia o Express. O Tier 1–4 continua intacto como fallback quando o cache está vazio ou velho.
 5. Endpoint REST: `GET /api/radar/locate/:nick?wait=15000` responde `{ "source": "cache", "speed": "instant" }` quando o cache está fresco; sem cache, roda o fluxo normal por até `wait` ms.
+6. Antes de exibir o cache, o backend confere `relations.current_room`: se o alvo já mudou de sala, a sala atual vence e o cache antigo é ignorado. Com relação vazia/My Room, o cache só é usado se recente; o painel marca **"Última sala vista (cache)"** em vez de dizer que o alvo está na sala.
 
 ### Guardião de Sala (bot de companhia)
 

@@ -676,20 +676,80 @@ export class RadarTracker {
   }
 
   /**
-   * Tier 0: tenta responder com a ultima sala vista no cache (5 min).
-   * O setRoom publica o card de forma sincrona antes de enriquecer com
-   * metadata/roster, entao a resposta e imediata. O IMQ e os timers do
-   * track continuam ativos para corrigir qualquer cache velho.
+   * Tier 0: tenta responder com a ultima sala vista no cache (5 min), mas
+   * confere a relation atual antes de exibir. Assim uma sala antiga nao
+   * aparece como se o alvo ainda estivesse nela.
    */
   applyCachedRoom(track, nick = track.nick) {
     if (!track || track.room || track.rooms.size) return false;
     const cached = getRoomCache(nick || track.nick, ROOM_CACHE_TTL_MS);
     const rid = String(cached?.room_id || "");
     if (!cached || !/^\d+-\d+$/.test(rid)) return false;
+    this.verifyCachedRoom(track, cached).catch((error) => {
+      this.log.warn(`[cache] ${track.nick}: verificacao falhou: ${error?.message || error}`);
+      if (!track.room && !track.rooms.size) this.startSync(track);
+    });
+    return true;
+  }
+
+  async verifyCachedRoom(track, cached) {
+    if (!track || !this.isActive(track, track.gen)) return false;
+    const cachedRid = String(cached.room_id || "");
+    const myRoomId = `${track.cid}-1`;
+    let relation = "";
+    try {
+      relation = await this.api.currentRoom(track.cid, 0);
+    } catch {
+      relation = "";
+    }
+    if (!this.isActive(track, track.gen)) return false;
+    if (track.room || track.rooms.size) return true;
+
+    // Mudou de sala: a relation manda mais que o cache.
+    if (relation && relation !== myRoomId && relation !== cachedRid) {
+      this.log.info(
+        `[cache] ${track.nick}: relation atual ${relation}; ignorando cache ${cachedRid}`
+      );
+      this.setRoom(track, relation, { via: "user_relation", gen: track.gen }).catch((error) => {
+        this.log.warn(`[cache] ${track.nick}: setRoom(relation) falhou: ${error?.message || error}`);
+        this.startSync(track);
+      });
+      return true;
+    }
+
+    // Relation presa na My Room: o cache publico antigo nao vale.
+    if (relation === myRoomId) {
+      this.log.info(
+        `[cache] ${track.nick}: relation na My Room; cache ${cachedRid} ignorado, busca normal`
+      );
+      this.startSync(track);
+      return false;
+    }
+
+    // Relation invisivel: so confia no cache se ele for bem recente.
+    if (!relation) {
+      const rawSeen = String(cached.last_seen || "");
+      const seenMs = rawSeen
+        ? Date.parse(rawSeen.includes("T") ? rawSeen : `${rawSeen.replace(" ", "T")}Z`)
+        : NaN;
+      const ageMs = Number.isFinite(seenMs) ? Date.now() - seenMs : Number.POSITIVE_INFINITY;
+      const trustMs = Math.max(
+        30_000,
+        Number(process.env.CACHE_RELATION_TRUST_MS) || 120_000
+      );
+      if (ageMs > trustMs) {
+        this.log.info(
+          `[cache] ${track.nick}: relation vazia e cache com ${Math.round(ageMs / 1000)}s; busca normal`
+        );
+        this.startSync(track);
+        return false;
+      }
+    }
+
     this.log.info(
-      `[cache] ${track.nick}: sala ${rid}${cached.room_name ? ` (${cached.room_name})` : ""} instantanea`
+      `[cache] ${track.nick}: sala ${cachedRid}${cached.room_name ? ` (${cached.room_name})` : ""} instantanea`
     );
-    this.setRoom(track, rid, {
+    this.setRoom(track, cachedRid, {
       via: "cache",
       hint: {
         name: cached.room_name || "",

@@ -1168,6 +1168,8 @@
         if (!state.room) {
           setStatus(state.status, state.statusText);
           renderRoomsState();
+        } else if (roomIsCached(state.room)) {
+          setStatus("online", `Última sala vista: ${roomDisplayName(state.room)} (cache)`);
         } else if (state.status === "online" && isPublicRoom(state.room)) {
           setStatus("online", publicRoomStatusText(state.room));
         } else {
@@ -1202,14 +1204,17 @@
         renderRoom();
         renderOccupants();
         alertsRender();
-        if (isPublicRoom(primary)) {
+        const cachedRoom = roomIsCached(primary);
+        if (cachedRoom) {
+          setStatus("online", `Última sala vista: ${roomDisplayName(primary)} (cache)`);
+        } else if (isPublicRoom(primary)) {
           setStatus("online", publicRoomStatusText(primary));
         } else {
           setStatus("online", primary ? `Na sala ${roomDisplayName(primary)}` : "Na sala");
         }
         if (primary && roomChanged) {
           const roomLabel = roomLogLabel(primary);
-          alertLogAdd(`Agora: ${roomLabel}`);
+          alertLogAdd(`${cachedRoom ? "Cache" : "Agora"}: ${roomLabel}`);
           maybeLocalNotify(
             "IMVU Radar",
             `${state.target?.displayName || state.target?.username || "Alvo"} • ${roomLabel}`
@@ -1611,6 +1616,14 @@
       return `${label} (privada)`;
     }
     return label;
+  }
+
+  function roomIsCached(room) {
+    return Boolean(
+      room &&
+        (String(room.source || "").toLowerCase() === "cache" ||
+          String(room.detectedBy || "").toLowerCase() === "cache")
+    );
   }
 
   function isPublicRoom(room) {
