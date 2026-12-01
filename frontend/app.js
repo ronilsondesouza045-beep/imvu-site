@@ -125,6 +125,20 @@
     }
   }
 
+  function isCurrentWatchVoice(voice) {
+    if (!state.watching) return false;
+    const target = String(voice?.nick || "").trim().toLowerCase();
+    if (!target) return true;
+    const names = [
+      state.currentNick,
+      state.target?.username,
+      state.target?.displayName,
+    ]
+      .map((value) => String(value || "").trim().toLowerCase())
+      .filter(Boolean);
+    return names.length > 0 && names.includes(target);
+  }
+
   function maybePlayRoomVoice(message) {
     if (!state.watching || !state.currentNick) return;
     const voice =
@@ -145,6 +159,7 @@
           .slice(0, 3),
         total: Number(message?.total) || undefined,
       };
+    if (!isCurrentWatchVoice(voice)) return;
     void playAlertVoice(voice);
   }
 
@@ -3125,6 +3140,7 @@
     navigator.serviceWorker.addEventListener("message", (event) => {
       const data = event.data || {};
       if (data.type === "alert-voice" && data.voice) {
+        if (!isCurrentWatchVoice(data.voice)) return;
         state.lastVoiceKey = "";
         void playAlertVoice(data.voice);
       }
