@@ -6120,29 +6120,54 @@ body[data-view="look"] .alert-cta {
 
 @media (max-width: 640px) {
   .rooms-hero {
-    margin-top: 12px;
-    border-radius: 20px;
+    margin-top: 10px;
+    border-radius: 16px;
   }
 
   .rooms-hero-copy {
-    padding: 20px 16px;
+    padding: 16px 14px;
   }
 
   .rooms-title {
-    font-size: 2.15rem;
+    font-size: 1.55rem;
+    line-height: 1.02;
+  }
+
+  .rooms-lead {
+    margin-top: 10px;
+    font-size: 12.5px;
+    line-height: 1.55;
   }
 
   .rooms-form {
     flex-direction: column;
+    margin-top: 14px;
+    padding: 6px;
+    border-radius: 14px;
   }
 
   .rooms-btn {
     width: 100%;
-    min-height: 44px;
+    min-height: 40px;
+    padding: 10px 12px;
+    font-size: 11px;
   }
 
   .rooms-input {
-    min-height: 44px;
+    min-height: 40px;
+    padding: 10px 12px;
+    font-size: 14px;
+  }
+
+  .rooms-hint {
+    margin-top: 9px;
+    font-size: 9.5px;
+  }
+
+  .rooms-status {
+    margin-top: 12px;
+    padding: 10px 12px;
+    font-size: 11px;
   }
 
   .rooms-grid {
@@ -6150,13 +6175,75 @@ body[data-view="look"] .alert-cta {
   }
 
   .rooms-profile {
-    padding: 14px;
+    gap: 12px;
+    padding: 12px;
+  }
+
+  .rooms-profile-avatar {
+    width: 64px;
+    height: 80px;
+  }
+
+  .rooms-profile-topline h2 {
+    font-size: 1.2rem;
+  }
+
+  .rooms-profile-username {
+    font-size: 10.5px;
+  }
+
+  .rooms-profile-cid {
+    font-size: 9px;
+  }
+
+  .rooms-profile-link {
+    padding: 6px 8px !important;
+    font-size: 8.5px !important;
+  }
+
+  .rooms-profile-badges {
+    margin-top: 8px;
+  }
+
+  .rooms-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+    margin-top: 11px;
+  }
+
+  .rooms-stat {
+    padding: 7px 8px;
+    border-radius: 9px;
+  }
+
+  .rooms-stat span {
+    font-size: 7.5px;
+    letter-spacing: 0.1em;
+  }
+
+  .rooms-stat strong {
+    margin-top: 2px;
+    font-size: 11.5px;
+  }
+
+  .rooms-current {
+    margin-top: 9px;
+    padding: 8px 9px;
+  }
+
+  .rooms-current-copy strong {
+    font-size: 11px;
   }
 
   .rooms-toolbar {
     flex-direction: column;
     align-items: stretch;
-    gap: 8px;
+    gap: 6px;
+    margin: 14px 0 10px;
+  }
+
+  .rooms-toolbar-title strong {
+    font-size: 14px;
   }
 
   .rooms-toolbar-actions {
@@ -6164,9 +6251,97 @@ body[data-view="look"] .alert-cta {
     flex-wrap: wrap;
   }
 
+  .rooms-select-label {
+    font-size: 8px;
+  }
+
   .rooms-select {
     flex: 1;
-    min-height: 36px;
+    min-height: 32px;
+    padding: 6px 8px;
+    font-size: 9.5px;
+  }
+
+  .rooms-card {
+    border-radius: 14px;
+  }
+
+  .rooms-card-media {
+    aspect-ratio: 16 / 8.5;
+  }
+
+  .rooms-card-badges {
+    top: 7px;
+    left: 7px;
+  }
+
+  .rooms-card-badge {
+    padding: 4px 6px;
+    font-size: 7.5px;
+  }
+
+  .rooms-card-3d {
+    top: 7px;
+    right: 7px;
+    padding: 6px 8px;
+    font-size: 8.5px;
+  }
+
+  .rooms-card-body {
+    padding: 10px;
+  }
+
+  .rooms-card-name {
+    font-size: 13px;
+  }
+
+  .rooms-card-meta {
+    font-size: 9px;
+  }
+
+  .rooms-card-seen {
+    margin-top: 7px;
+    font-size: 9.5px;
+  }
+
+  .rooms-card-visitors {
+    min-height: 20px;
+    margin-top: 7px;
+  }
+
+  .rooms-card-visitors-label {
+    font-size: 7px;
+  }
+
+  .rooms-visitor-chip {
+    font-size: 8px;
+  }
+
+  .rooms-card-actions {
+    gap: 5px;
+    padding-top: 9px;
+  }
+
+  .rooms-card-btn {
+    padding: 8px 8px !important;
+    font-size: 9px !important;
+  }
+
+  .rooms-empty {
+    padding: 24px 16px;
+  }
+
+  .rooms-empty strong {
+    font-size: 14px;
+  }
+
+  .rooms-empty p {
+    font-size: 11px;
+  }
+
+  .rooms-note {
+    margin-top: 12px;
+    font-size: 9px;
   }
 
   .rooms-3d-modal {
@@ -6178,11 +6353,31 @@ body[data-view="look"] .alert-cta {
   }
 
   .rooms-3d-head {
-    padding: 12px;
+    padding: 10px 12px;
+  }
+
+  .rooms-3d-head h2 {
+    font-size: 1.05rem;
+  }
+
+  .rooms-3d-head .mono {
+    font-size: 8px;
+  }
+
+  .rooms-3d-close {
+    width: 32px;
+    height: 32px;
   }
 
   .rooms-3d-head-actions .btn-ghost {
     display: none;
+  }
+
+  .rooms-3d-hint {
+    right: 9px;
+    bottom: 9px;
+    padding: 5px 8px;
+    font-size: 8px;
   }
 
   .rooms-3d-fallback {
@@ -6400,46 +6595,81 @@ body[data-view="look"] .alert-cta {
 
 @media (max-width: 640px) {
   .terms-gate {
-    padding: 0;
-    align-items: stretch;
+    padding: 10px;
+    align-items: center;
+    justify-content: center;
   }
 
   .terms-card {
     width: 100%;
-    max-height: 100vh;
-    height: 100%;
-    border: 0;
-    border-radius: 0;
+    max-width: 420px;
+    max-height: 88vh;
+    height: auto;
+    border: 1px solid rgba(167, 139, 250, 0.24);
+    border-radius: 18px;
   }
 
   .terms-head {
-    padding: 16px 15px 11px;
+    padding: 12px 12px 8px;
+  }
+
+  .terms-head h2 {
+    margin-top: 5px;
+    font-size: 0.98rem;
+  }
+
+  .terms-head p {
+    margin-top: 4px;
+    font-size: 9px;
   }
 
   .terms-alert {
-    margin: 0 15px;
-    font-size: 10px;
+    margin: 0 12px;
+    padding: 9px 10px;
+    font-size: 9px;
+    border-radius: 9px;
   }
 
   .terms-body {
-    padding: 15px 15px 18px;
-    font-size: 11.5px;
+    padding: 12px;
+    font-size: 10.5px;
+    line-height: 1.6;
+  }
+
+  .terms-body h3 {
+    margin: 16px 0 4px;
+    font-size: 12.5px;
+  }
+
+  .terms-body p {
+    margin-bottom: 8px;
   }
 
   .terms-actions {
     flex-wrap: wrap;
-    padding: 11px 15px;
+    gap: 6px;
+    padding: 9px 12px;
   }
 
   .terms-actions .btn-primary,
   .terms-actions .btn-ghost {
     flex: 1;
     min-width: 0;
+    min-height: 36px;
+    padding: 8px 10px;
+    font-size: 10px;
   }
 
   .terms-decline-note {
     flex: 0 0 100%;
-    margin: 0 0 3px;
+    margin: 0 0 2px;
+    font-size: 9px;
+  }
+
+  .terms-close {
+    width: 32px;
+    height: 32px;
+    font-size: 18px;
   }
 
   .footer-links {
