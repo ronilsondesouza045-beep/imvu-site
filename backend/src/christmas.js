@@ -104,6 +104,13 @@ function friendlyFault(error) {
         "O destinatario precisa verificar o e-mail no IMVU antes de receber creditos.",
     };
   }
+  if (code === "recipient_unavailable") {
+    return {
+      code: "recipient_unavailable",
+      error:
+        "O IMVU nao esta liberando o recebimento de creditos para essa conta agora. Nao e o nosso site; tente mais tarde ou outro nick.",
+    };
+  }
   if (code === "insufficient_credits") {
     return {
       code: "no_balance",

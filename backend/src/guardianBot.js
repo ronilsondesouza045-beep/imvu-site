@@ -477,6 +477,13 @@ class GuardianBot {
       ).toLowerCase();
       const text = `${apiCode} ${String(error?.message || "")}`.toLowerCase();
 
+      if (/user_gift-204|transferring credits.*(not available|unavailable)/.test(text)) {
+        throw creditTransferFault(
+          "recipient_unavailable",
+          "O IMVU nao esta liberando o recebimento de creditos para essa conta agora.",
+          error
+        );
+      }
       if (/email|e-mail|verif/.test(text)) {
         throw creditTransferFault(
           "recipient_email_unverified",

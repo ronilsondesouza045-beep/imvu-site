@@ -83,3 +83,36 @@ test("giveCredits sinaliza e-mail nao verificado do destinatario", async (t) => 
     }
   );
 });
+
+test("giveCredits sinaliza conta indisponivel para receber creditos", async (t) => {
+  const originalEnsure = guardianBot.ensureBot;
+  const originalClient = guardianBot.client;
+  guardianBot.ensureBot = async () => {};
+  guardianBot.client = fakeClient({
+    request: async () => {
+      const error = new Error(
+        "Transferring Credits to this customer is currently not available. Please try again later"
+      );
+      error.name = "IMVUAPIError";
+      error.apiCode = "USER_GIFT-204";
+      throw error;
+    },
+  });
+  t.after(() => {
+    guardianBot.ensureBot = originalEnsure;
+    guardianBot.client = originalClient;
+  });
+
+  await assert.rejects(
+    guardianBot.giveCredits({
+      username: "lsaory",
+      amount: 200,
+      transactionId: "tx-789",
+    }),
+    (error) => {
+      assert.equal(error.name, "CreditTransferFault");
+      assert.equal(error.code, "recipient_unavailable");
+      return true;
+    }
+  );
+});
