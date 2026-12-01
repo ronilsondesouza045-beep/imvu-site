@@ -49,6 +49,10 @@
         value: "nvidia/nemotron-3.5-lightning-30b-a3b"
       - key: TAVILY_API_KEY
         sync: false
+      - key: CHRISTMAS_DB
+        value: "github:ronilsondesouza045-beep/imvu-natal-state/state/christmas.json"
+      - key: CHRISTMAS_GITHUB_TOKEN
+        sync: false
       - key: TELEGRAM_TOKEN
         sync: false
       - key: MAX_TELEGRAM_ALVOS

@@ -527,4 +527,15 @@ A aba **Natal 2027** substituiu o extrator de look. O usuário digita o nick, o 
 - As duas contas (bot e destino) precisam ter e-mail verificado no IMVU.
 - O IMVU pode aplicar limite de transferência e a regra de 24h após comprar créditos.
 - O endpoint é `POST /api/christmas/claim`; o frontend nunca recebe as credenciais.
-- Envs opcionais: `CHRISTMAS_CREDITS` (padrão 200), `CHRISTMAS_DAILY_BUDGET` (0 = sem teto; o saldo do bot é o limite), `CHRISTMAS_DB` (padrão `data/radar.db`) e `IMVU_GATEWAY_URL`.
+### Persistência do bloqueio de 24h
+
+No Render free o disco é efêmero. O estado do presente fica num repositório **privado** do GitHub:
+
+- `CHRISTMAS_DB=github:owner/repo/state/christmas.json`
+- `CHRISTMAS_GITHUB_TOKEN=<token com Contents read/write no repo>`
+
+O backend carrega o estado e salva o registro `pending` **antes** de transferir; assim restart/deploy não libera o mesmo nick/IP/navegador antes de 24h. O save usa o SHA do arquivo (compare-and-swap), então duas instâncias não dão o presente duas vezes. Se o GitHub falhar, o resgate falha fechado: nenhum crédito é enviado.
+
+Para quem usar um Render Disk/disco persistente, basta apontar `CHRISTMAS_DB=/var/data/christmas.db`; o backend usa SQLite local.
+
+Envs opcionais: `CHRISTMAS_CREDITS` (padrão 200), `CHRISTMAS_DAILY_BUDGET` (0 = sem teto; o saldo do bot é o limite) e `IMVU_GATEWAY_URL`.

@@ -1,7 +1,5 @@
-import Database from "better-sqlite3";
-import fs from "node:fs";
-import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { createSqliteStore } from "./christmasStore.js";
 
 /**
  * Presente de Natal do bot: 200 creditos por pessoa a cada 24h.
@@ -9,13 +7,20 @@ import { randomUUID } from "node:crypto";
  * O bloqueio e server-side e combina nick, IP, clientId do navegador e
  * fingerprint do dispositivo. O envio so acontece depois de conferir o
  * saldo real do bot (credits, nao promo_credits) e o IMVU confirmar.
+ *
+ * O estado fica em um store abstrato:
+ * - SQLite local (CHRISTMAS_DB=/caminho/arquivo.db) para disco persistente;
+ * - GitHub privado (CHRISTMAS_DB=github:owner/repo/state.json) para o
+ *   Render free, cujo disco e efemero. Nesse caso o estado e carregado e
+ *   salvo a cada resgate, entao restart/deploy nao zera o bloqueio de 24h.
  */
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const RETENTION_MS = 30 * DAY_MS;
 const DEFAULT_AMOUNT = 200;
 const MAX_TEXT = 128;
 const MAX_NICK = 64;
-const BLOCK_STATUSES = "('pending','sent','unknown')";
+const BLOCK_STATUSES = new Set(["pending", "sent", "unknown"]);
 
 const clean = (value, max = MAX_TEXT) =>
   String(value ?? "")
@@ -86,19 +91,6 @@ function failedResult(result) {
   return "";
 }
 
-function withTimeout(promise, ms, label) {
-  let timer = null;
-  const timeout = new Promise((_, reject) => {
-    timer = setTimeout(
-      () => reject(new Error(`${label} timeout`)),
-      Math.max(1_000, Number(ms) || 15_000)
-    );
-  });
-  return Promise.race([promise, timeout]).finally(() => {
-    if (timer) clearTimeout(timer);
-  });
-}
-
 function friendlyFault(error) {
   const text = faultText(error).toLowerCase();
   if (
@@ -154,8 +146,84 @@ function friendlyFault(error) {
   };
 }
 
+function withTimeout(promise, ms, label) {
+  let timer = null;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`${label} timeout`)),
+      Math.max(1_000, Number(ms) || 20_000)
+    );
+  });
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+function claimsOf(state) {
+  return Array.isArray(state?.claims) ? state.claims : [];
+}
+
+function activeClaim(claim, cutoff) {
+  return (
+    claim &&
+    BLOCK_STATUSES.has(String(claim.status || "")) &&
+    Number(claim.created_at) >= cutoff
+  );
+}
+
+function pruneState(state, nowMs) {
+  const cutoff = nowMs - RETENTION_MS;
+  state.claims = claimsOf(state).filter(
+    (claim) => Number(claim.created_at) >= cutoff
+  );
+}
+
+function findBlock(state, { nickKey, ipKey, clientKey, fpKey, cutoff }) {
+  const claims = claimsOf(state);
+  if (
+    nickKey &&
+    claims.some(
+      (claim) => claim.nick_key === nickKey && activeClaim(claim, cutoff)
+    )
+  ) {
+    return "nick";
+  }
+  if (
+    ipKey &&
+    claims.some(
+      (claim) => claim.ip_key === ipKey && activeClaim(claim, cutoff)
+    )
+  ) {
+    return "ip";
+  }
+  if (
+    clientKey &&
+    claims.some(
+      (claim) => claim.client_id === clientKey && activeClaim(claim, cutoff)
+    )
+  ) {
+    return "client";
+  }
+  if (
+    fpKey &&
+    claims.some(
+      (claim) => claim.fingerprint === fpKey && activeClaim(claim, cutoff)
+    )
+  ) {
+    return "fingerprint";
+  }
+  return "";
+}
+
+function recentTotal(state, cutoff) {
+  return claimsOf(state)
+    .filter((claim) => activeClaim(claim, cutoff))
+    .reduce((sum, claim) => sum + (Number(claim.amount) || 0), 0);
+}
+
 export function createChristmasGift({
-  dbPath = path.join(process.cwd(), "data", "radar.db"),
+  store = null,
+  dbPath,
   db = null,
   amount = DEFAULT_AMOUNT,
   dailyBudget = 0,
@@ -175,119 +243,21 @@ export function createChristmasGift({
     throw new Error("giveCredits obrigatorio");
   }
 
+  const claimStore = store || createSqliteStore({ dbPath, db });
+  if (
+    !claimStore ||
+    typeof claimStore.load !== "function" ||
+    typeof claimStore.save !== "function"
+  ) {
+    throw new Error("Store do presente de Natal invalido.");
+  }
+
   const claimAmount = amountOf(amount);
   const budget = Math.max(0, Math.floor(Number(dailyBudget) || 0));
-  const ownsDb = !db;
-
-  if (ownsDb) {
-    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-  }
-
-  const database = db || new Database(dbPath);
-
-  try {
-    if (ownsDb) {
-      database.pragma("journal_mode = WAL");
-    }
-
-    database.exec(`
-      CREATE TABLE IF NOT EXISTS christmas_claims (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        nick TEXT NOT NULL,
-        nick_key TEXT NOT NULL,
-        username TEXT NOT NULL DEFAULT '',
-        ip TEXT NOT NULL DEFAULT '',
-        ip_key TEXT NOT NULL DEFAULT '',
-        client_id TEXT NOT NULL DEFAULT '',
-        fingerprint TEXT NOT NULL DEFAULT '',
-        amount INTEGER NOT NULL,
-        transaction_id TEXT NOT NULL UNIQUE,
-        status TEXT NOT NULL DEFAULT 'pending',
-        receipt TEXT NOT NULL DEFAULT '',
-        error TEXT NOT NULL DEFAULT '',
-        created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL
-      );
-      CREATE INDEX IF NOT EXISTS idx_christmas_claims_nick
-        ON christmas_claims (nick_key, created_at);
-      CREATE INDEX IF NOT EXISTS idx_christmas_claims_ip
-        ON christmas_claims (ip_key, created_at);
-      CREATE INDEX IF NOT EXISTS idx_christmas_claims_client
-        ON christmas_claims (client_id, created_at);
-      CREATE INDEX IF NOT EXISTS idx_christmas_claims_fp
-        ON christmas_claims (fingerprint, created_at);
-      CREATE INDEX IF NOT EXISTS idx_christmas_claims_status
-        ON christmas_claims (status, created_at);
-    `);
-  } catch (error) {
-    if (ownsDb) {
-      try {
-        database.close();
-      } catch {
-        /* ignora */
-      }
-    }
-    throw error;
-  }
-
-  const byNick = database.prepare(`
-    SELECT id, created_at FROM christmas_claims
-    WHERE nick_key = @key AND status IN ${BLOCK_STATUSES}
-      AND created_at >= @cutoff
-    ORDER BY created_at DESC LIMIT 1
-  `);
-  const byIp = database.prepare(`
-    SELECT id, created_at FROM christmas_claims
-    WHERE ip_key = @key AND status IN ${BLOCK_STATUSES}
-      AND created_at >= @cutoff
-    ORDER BY created_at DESC LIMIT 1
-  `);
-  const byClient = database.prepare(`
-    SELECT id, created_at FROM christmas_claims
-    WHERE client_id = @key AND status IN ${BLOCK_STATUSES}
-      AND created_at >= @cutoff
-    ORDER BY created_at DESC LIMIT 1
-  `);
-  const byFingerprint = database.prepare(`
-    SELECT id, created_at FROM christmas_claims
-    WHERE fingerprint = @key AND status IN ${BLOCK_STATUSES}
-      AND created_at >= @cutoff
-    ORDER BY created_at DESC LIMIT 1
-  `);
-  const sumRecent = database.prepare(`
-    SELECT COALESCE(SUM(amount), 0) AS total FROM christmas_claims
-    WHERE status IN ${BLOCK_STATUSES} AND created_at >= @cutoff
-  `);
-  const insertClaim = database.prepare(`
-    INSERT INTO christmas_claims
-      (nick, nick_key, username, ip, ip_key, client_id, fingerprint, amount,
-       transaction_id, status, receipt, error, created_at, updated_at)
-    VALUES
-      (@nick, @nickKey, '', @ip, @ipKey, @clientId, @fingerprint, @amount,
-       @transactionId, 'pending', '', '', @createdAt, @createdAt)
-  `);
-  const updateClaim = database.prepare(`
-    UPDATE christmas_claims
-    SET username = @username, status = @status, receipt = @receipt,
-        error = @error, updated_at = @updatedAt
-    WHERE transaction_id = @transactionId
-  `);
-  const prune = database.prepare(
-    "DELETE FROM christmas_claims WHERE created_at < @cutoff"
-  );
-
   const locks = new Set();
 
   function lockName(kind, value) {
     return `${kind}:${value}`;
-  }
-
-  function findBlock({ nickKey, ipKey, clientKey, fpKey, cutoff }) {
-    if (nickKey && byNick.get({ key: nickKey, cutoff })) return "nick";
-    if (ipKey && byIp.get({ key: ipKey, cutoff })) return "ip";
-    if (clientKey && byClient.get({ key: clientKey, cutoff })) return "client";
-    if (fpKey && byFingerprint.get({ key: fpKey, cutoff })) return "fingerprint";
-    return "";
   }
 
   function already(field) {
@@ -334,7 +304,25 @@ export function createChristmasGift({
       const startedAt = now();
       const cutoff = startedAt - DAY_MS;
 
-      const earlyBlock = findBlock({
+      let state;
+      try {
+        state = await withTimeout(claimStore.load(), 20_000, "state");
+      } catch (error) {
+        log.warn?.(`[natal] load do estado falhou: ${error?.message || error}`);
+        return {
+          ok: false,
+          code: "persistence_unavailable",
+          error:
+            "Nao consegui carregar o controle do presente agora. Tente novamente em instantes.",
+        };
+      }
+
+      if (!state || typeof state !== "object") {
+        state = { version: 1, claims: [] };
+      }
+      pruneState(state, startedAt);
+
+      const earlyBlock = findBlock(state, {
         nickKey,
         ipKey,
         clientKey,
@@ -384,7 +372,7 @@ export function createChristmasGift({
       }
 
       if (canonicalKey !== nickKey) {
-        const lateBlock = findBlock({
+        const lateBlock = findBlock(state, {
           nickKey: canonicalKey,
           ipKey,
           clientKey,
@@ -426,31 +414,69 @@ export function createChristmasGift({
         };
       }
 
-      if (budget > 0) {
-        const row = sumRecent.get({ cutoff });
-        const total = Number(row?.total) || 0;
-        if (total + claimAmount > budget) {
-          return {
-            ok: false,
-            code: "budget",
-            error: "O limite de presentes de hoje foi atingido. Volte amanha.",
-          };
-        }
+      if (budget > 0 && recentTotal(state, cutoff) + claimAmount > budget) {
+        return {
+          ok: false,
+          code: "budget",
+          error: "O limite de presentes de hoje foi atingido. Volte amanha.",
+        };
       }
 
       const transactionId = randomUUID();
       const createdAt = now();
-      insertClaim.run({
+      const record = {
         nick: cleanNick,
-        nickKey: canonicalKey,
+        nick_key: canonicalKey,
+        username,
         ip: clean(ip),
-        ipKey,
-        clientId: clean(clientId),
+        ip_key: ipKey,
+        client_id: clean(clientId),
         fingerprint: clean(fingerprint),
         amount: claimAmount,
-        transactionId,
-        createdAt,
-      });
+        transaction_id: transactionId,
+        status: "pending",
+        receipt: "",
+        error: "",
+        created_at: createdAt,
+        updated_at: createdAt,
+      };
+
+      state.claims.push(record);
+
+      // Persiste o pending ANTES de transferir. Se isso falhar, nao envia.
+      try {
+        await withTimeout(claimStore.save(state), 20_000, "state");
+      } catch (error) {
+        log.warn?.(
+          `[natal] pending nao persistiu: ${error?.message || error}`
+        );
+        if (error?.code === "GITHUB_CONFLICT") {
+          return {
+            ok: false,
+            code: "busy",
+            error:
+              "Ja existe um resgate em andamento. Aguarde alguns segundos.",
+          };
+        }
+        return {
+          ok: false,
+          code: "persistence_unavailable",
+          error:
+            "Nao consegui salvar o controle do presente agora. Tente novamente em instantes.",
+        };
+      }
+
+      async function persistCurrent(message) {
+        try {
+          await withTimeout(claimStore.save(state), 20_000, "state");
+          return true;
+        } catch (error) {
+          log.warn?.(
+            `[natal] estado ${message} nao persistiu: ${error?.message || error}`
+          );
+          return false;
+        }
+      }
 
       try {
         const result = await giveCredits({
@@ -467,14 +493,12 @@ export function createChristmasGift({
           throw error;
         }
 
-        updateClaim.run({
-          username,
-          status: "sent",
-          receipt: receiptText(result),
-          error: "",
-          updatedAt: now(),
-          transactionId,
-        });
+        record.status = "sent";
+        record.receipt = receiptText(result);
+        record.error = "";
+        record.updated_at = now();
+        await persistCurrent("sent");
+
         return {
           ok: true,
           amount: claimAmount,
@@ -490,14 +514,13 @@ export function createChristmasGift({
         const fault = isFault(error);
         const status = preflight || fault ? "failed" : "unknown";
         const errorText = faultText(error);
-        updateClaim.run({
-          username,
-          status,
-          receipt: "",
-          error: errorText,
-          updatedAt: now(),
-          transactionId,
-        });
+
+        record.status = status;
+        record.receipt = "";
+        record.error = errorText;
+        record.updated_at = now();
+        await persistCurrent(status);
+
         log.warn?.(
           `[natal] envio ${status} (${username}, ${transactionId}): ${errorText}`
         );
@@ -538,25 +561,9 @@ export function createChristmasGift({
     }
   }
 
-  function stats() {
-    const cutoff = now() - DAY_MS;
-    const row = sumRecent.get({ cutoff });
-    return {
-      amount: claimAmount,
-      dailyBudget: budget,
-      sentLast24h: Number(row?.total) || 0,
-    };
-  }
-
   function close() {
-    if (ownsDb) database.close();
+    claimStore.close?.();
   }
 
-  try {
-    prune.run({ cutoff: now() - 30 * DAY_MS });
-  } catch (error) {
-    log.warn?.(`[natal] prune falhou: ${error?.message || error}`);
-  }
-
-  return { claim, stats, close };
+  return { claim, close };
 }

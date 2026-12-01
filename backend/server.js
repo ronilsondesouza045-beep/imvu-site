@@ -28,6 +28,10 @@ import {
 } from "./src/roomCache.js";
 import { SITE_URL } from "./src/site.js";
 import { createChristmasGift } from "./src/christmas.js";
+import {
+  createGitHubStateStore,
+  parseGitHubDb,
+} from "./src/githubState.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 8080;
@@ -72,12 +76,36 @@ const commands = initGuardianCommands({ tracker, guardianBot, detective, log });
 // Presente de Natal: 200 creditos por pessoa a cada 24h. O modulo confere
 // saldo real do bot e so envia depois de resolver o nick exato no IMVU.
 let christmasGift = null;
+const christmasDbSetting = String(process.env.CHRISTMAS_DB || "").trim();
 try {
+  let christmasStore = null;
+  let christmasDbPath =
+    process.env.GUARDIAN_DB || path.join(__dirname, "data", "radar.db");
+
+  const githubState = parseGitHubDb(christmasDbSetting);
+  if (githubState) {
+    const token = String(process.env.CHRISTMAS_GITHUB_TOKEN || "").trim();
+    if (!token) {
+      throw new Error(
+        "CHRISTMAS_GITHUB_TOKEN ausente para o estado persistente do Natal."
+      );
+    }
+    christmasStore = createGitHubStateStore({
+      token,
+      ...githubState,
+      log,
+    });
+    log.info(
+      `[natal] estado persistente no GitHub: ${githubState.owner}/${githubState.repo}/${githubState.path}`
+    );
+  } else if (christmasDbSetting) {
+    christmasDbPath = christmasDbSetting;
+    log.info(`[natal] estado persistente em SQLite: ${christmasDbPath}`);
+  }
+
   christmasGift = createChristmasGift({
-    dbPath:
-      process.env.CHRISTMAS_DB ||
-      process.env.GUARDIAN_DB ||
-      path.join(__dirname, "data", "radar.db"),
+    store: christmasStore,
+    dbPath: christmasStore ? undefined : christmasDbPath,
     amount: process.env.CHRISTMAS_CREDITS || 200,
     dailyBudget: process.env.CHRISTMAS_DAILY_BUDGET || 0,
     resolveNick: async (nick) => {
@@ -264,6 +292,7 @@ const CHRISTMAS_STATUS = {
   rate_limited: 429,
   lookup_failed: 503,
   wallet_unavailable: 503,
+  persistence_unavailable: 503,
   two_factor: 503,
   email_verification: 422,
   limit: 429,

@@ -3053,6 +3053,8 @@
       case "lookup_failed":
       case "wallet_unavailable":
         return "Não consegui consultar agora. Tente novamente em instantes.";
+      case "persistence_unavailable":
+        return "Não consegui salvar o controle do presente agora. Tente novamente em instantes.";
       case "rate_limited":
       case "busy":
         return "Calma! Aguarde alguns segundos e tente de novo.";
