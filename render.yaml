@@ -49,6 +49,10 @@
         value: "nvidia/nemotron-3.5-lightning-30b-a3b"
       - key: TAVILY_API_KEY
         sync: false
+      - key: FISH_AUDIO_API_KEY
+        sync: false
+      - key: FISH_AUDIO_MODEL
+        value: "s2.1-pro-free"
       - key: TELEGRAM_TOKEN
         sync: false
       - key: MAX_TELEGRAM_ALVOS

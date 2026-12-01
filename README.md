@@ -159,6 +159,10 @@ TAVILY_API_KEY=sua_chave_tavily
 | `NVIDIA_TIMEOUT_MS` | tempo máximo da resposta da IA em ms (padrão 90000) |
 | `NVIDIA_MIN_INTERVAL_MS` | intervalo global mínimo entre chamadas à IA em ms (padrão 4500) |
 | `TAVILY_API_KEY` | chave gratuita da Tavily (https://tavily.com) usada nas buscas de contexto |
+| `FISH_AUDIO_API_KEY` | chave da Fish Audio (https://fish.audio/pt/app/developers/) para o áudio dos alertas |
+| `FISH_AUDIO_MODEL` | modelo Fish Audio (padrão `s2.1-pro-free`; use `s2.1-pro` em produção) |
+| `FISH_AUDIO_REFERENCE_ID` | opcional: id de uma voz da biblioteca Fish Audio |
+| `FISH_AUDIO_TIMEOUT_MS` | tempo máximo da geração de áudio (padrão 20000 ms) |
 | `CORS_ORIGIN` | `*` ou lista de origens separadas por vírgula |
 | `MAX_WATCHERS` | limite de navegadores vigiando ao mesmo tempo |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | chaves Web Push (gere com `npx web-push generate-vapid-keys --json`) |
@@ -337,6 +341,8 @@ O `!localizar` consulta o índice de salas públicas a cada 20 s e faz uma checa
 **IA (NVIDIA NIM):** crie uma API key em https://build.nvidia.com/ e defina `NVIDIA_API_KEY` no `backend/.env` e nas variáveis de ambiente do Render (serviço `imvu-site-backend`). O modelo padrão é `nvidia/nemotron-3.5-lightning-30b-a3b` e pode ser trocado por `NVIDIA_MODEL`. Sem a chave, o bot entra na sala mas não conversa.
 
 **Busca na internet (Tavily):** crie uma conta gratuita em https://tavily.com, copie a API key em **Dashboard → API Keys** e defina `TAVILY_API_KEY` no `backend/.env` e nas variáveis de ambiente do Render (serviço `imvu-site-backend`). Sem a chave, o bot conversa normalmente mas avisa que não conseguiu pesquisar. O free tier da Tavily inclui 1.000 buscas/mês; o engine faz cache de 5 min por query.
+
+**Áudio dos alertas (Fish Audio):** crie uma API key em https://fish.audio/pt/app/developers/ e defina `FISH_AUDIO_API_KEY` no `backend/.env` e no Render. O modelo padrão é `s2.1-pro-free`; para produção, use `FISH_AUDIO_MODEL=s2.1-pro`. O backend gera um MP3 curto para cada alerta de sala (privada ou pública) e o site toca quando está aberto. Sem a chave, o site continua normal e apenas não toca o áudio. Em celular, navegadores bloqueiam áudio em segundo plano; a notificação push continua com texto e o áudio toca quando o site é aberto/tocado.
 
 **Conta:** recomendado usar uma conta separada do rastreador. Para reutilizar a conta do rastreador, defina `BOT_ALLOW_SAME_ACCOUNT=1` e use as mesmas `BOT_USERNAME`/`BOT_PASSWORD`. **Com a mesma conta, o bot não consegue dar boas-vindas a você**: ele ignora o próprio join e as mensagens aparecem no seu avatar. Para ver o welcome automático, use uma conta IMVU separada para o bot (`BOT_USERNAME`/`BOT_PASSWORD`) e mantenha a sua em `IMVU_USER`/`IMVU_PASS`. A conta do bot precisa ser registrada/antiga: contas Guest novas podem ser recusadas no join com `CHAT_PARTICIPANT-011`.
 

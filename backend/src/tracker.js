@@ -583,6 +583,27 @@ export class RadarTracker {
     return [...track.occupants.values()];
   }
 
+  voicePayload(track) {
+    const room = track?.room;
+    if (!room) return null;
+    const occupants = (this.occupantList(track) || [])
+      .filter((person) => String(person.cid) !== String(track.cid))
+      .map((person) => person.displayName || person.username || "")
+      .filter(Boolean)
+      .slice(0, 3);
+    return {
+      nick:
+        track.profile?.displayName ||
+        track.profile?.username ||
+        track.nick ||
+        "",
+      roomId: room.roomId || "",
+      roomName: room.name || room.roomId || "",
+      privacy: room.privacy || "",
+      occupants,
+    };
+  }
+
   /** Payload de UMA sala ativa (card do frontend). */
   roomPayload(entry) {
     if (!entry?.room) return null;
@@ -663,6 +684,7 @@ export class RadarTracker {
       occupants: room?.occupants || this.occupantList(track),
       total: room?.total ?? track.occupants.size,
       detectedBy: track.detectedBy,
+      voice: this.voicePayload(track),
       at: now(),
     };
   }
@@ -2064,6 +2086,7 @@ export class RadarTracker {
         title: previousRoom?.roomId && previousRoom.roomId !== id ? "Entrou em outra sala" : "Está na sala",
         body: `${track.profile.displayName || track.nick} • ${roomLabel}${privacy === "private" ? " (privada)" : ""}`,
         tag: `room-${id}`,
+        voice: this.voicePayload(track),
       });
     }
 
@@ -2831,6 +2854,7 @@ export class RadarTracker {
       tag: payload.tag || `imvu-radar-${alert.track.cid}`,
       url: this.alertUrl(alert.track),
       icon: `${SITE_URL}/icons/radar-icon-192.png`,
+      voice: payload.voice || null,
     };
     sendPush(alert.subscription, body).catch((error) => {
       if (error?.statusCode === 404 || error?.statusCode === 410) {
@@ -2924,6 +2948,7 @@ export class RadarTracker {
         title: "Sala atual",
         body: `${track.profile.displayName || track.nick} • ${track.room.name || track.room.roomId}${track.room.privacy === "private" ? " (privada)" : ""}`,
         tag: `room-${track.room.roomId}`,
+        voice: this.voicePayload(track),
       });
     } else {
       alert.welcomeTimer = setTimeout(() => {
