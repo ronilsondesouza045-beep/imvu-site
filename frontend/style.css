@@ -5163,46 +5163,143 @@ body[data-view="look"] .alert-cta {
 
 @media (max-width: 560px) {
   .christmas-shell {
-    gap: 14px;
-    padding-top: 16px;
+    gap: 10px;
+    padding-top: 8px;
   }
 
   .christmas-art-wrap {
-    border-radius: 20px;
+    width: 100%;
+    max-width: 300px;
+    margin: 0 auto;
+    border-radius: 16px;
+  }
+
+  .christmas-art {
+    border-radius: inherit;
   }
 
   .christmas-badge {
-    top: 12px;
-    left: 12px;
-    padding: 6px 9px;
-    font-size: 8.5px;
+    top: 10px;
+    left: 10px;
+    padding: 5px 8px;
+    font-size: 8px;
   }
 
   .christmas-panel {
-    padding: 20px;
-    border-radius: 20px;
+    width: 100%;
+    max-width: 340px;
+    margin: 0 auto;
+    padding: 14px;
+    border-radius: 16px;
   }
 
   .christmas-title {
-    font-size: 2rem;
+    font-size: 1.5rem;
+    line-height: 1.02;
+  }
+
+  .christmas-lead {
+    margin-top: 10px;
+    font-size: 12px;
+    line-height: 1.5;
+  }
+
+  .christmas-amount {
+    margin-top: 12px;
+    padding: 6px 10px 6px 6px;
+    gap: 7px;
+  }
+
+  .christmas-amount-coin {
+    width: 26px;
+    height: 26px;
+    font-size: 8px;
+  }
+
+  .christmas-amount-value {
+    font-size: 22px;
+  }
+
+  .christmas-amount-label {
+    font-size: 8px;
   }
 
   .christmas-form {
     flex-direction: column;
+    margin-top: 12px;
+    padding: 5px;
+    border-radius: 13px;
   }
 
   .christmas-btn {
     width: 100%;
-    min-height: 44px;
-    padding: 12px 14px;
+    min-height: 38px;
+    padding: 9px 12px;
+    font-size: 10.5px;
   }
 
   .christmas-input {
-    min-height: 44px;
+    min-height: 38px;
+    padding: 9px 10px;
+    font-size: 14px;
   }
 
-  .christmas-amount-value {
-    font-size: 27px;
+  .christmas-status,
+  .christmas-error {
+    margin-top: 10px;
+    padding: 9px 10px;
+    font-size: 10.5px;
+  }
+
+  .christmas-success {
+    margin-top: 10px;
+    padding: 9px 10px;
+    gap: 9px;
+  }
+
+  .christmas-success-icon {
+    width: 24px;
+    height: 24px;
+    font-size: 13px;
+  }
+
+  .christmas-success-copy strong {
+    font-size: 10.5px;
+  }
+
+  .christmas-code {
+    font-size: 8px;
+  }
+
+  .christmas-note {
+    margin-top: 10px;
+    padding-top: 10px;
+    font-size: 9px;
+  }
+
+  .christmas-rules {
+    width: 100%;
+    max-width: 340px;
+    margin: 12px auto 0;
+    padding: 12px;
+    gap: 10px;
+    border-radius: 16px;
+  }
+
+  .christmas-rule {
+    gap: 10px;
+  }
+
+  .christmas-rule-number {
+    font-size: 17px;
+  }
+
+  .christmas-rule strong {
+    font-size: 11px;
+  }
+
+  .christmas-rule p {
+    font-size: 9.5px;
   }
 }
 
