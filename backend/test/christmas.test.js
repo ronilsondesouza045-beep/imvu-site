@@ -148,44 +148,25 @@ test("sem saldo real nao envia e nao registra", async (t) => {
   assert.equal(countRows(db), 0);
 });
 
-test("bloqueia por IP, navegador e fingerprint", async (t) => {
-  const { db, gift } = setup();
+test("libera nicks diferentes no mesmo IP, navegador e fingerprint", async (t) => {
+  const { db, gift, calls } = setup();
   t.after(() => db.close());
 
-  assert.equal((await gift.claim({
-    nick: "Alice",
+  const sameNetwork = {
     ip: "10.0.0.1",
     clientId: "client-a",
     fingerprint: "fp_aaaaaaaa",
-  })).ok, true);
+  };
 
-  assert.equal((await gift.claim({
-    nick: "Bob",
-    ip: "10.0.0.1",
-    clientId: "client-b",
-    fingerprint: "fp_bbbbbbbb",
-  })).code, "already_claimed");
+  assert.equal((await gift.claim({ nick: "Alice", ...sameNetwork })).ok, true);
+  assert.equal((await gift.claim({ nick: "Bob", ...sameNetwork })).ok, true);
+  assert.equal((await gift.claim({ nick: "Carol", ...sameNetwork })).ok, true);
+  assert.equal(calls.give.length, 3);
 
-  assert.equal((await gift.claim({
-    nick: "Bob",
-    ip: "10.0.0.2",
-    clientId: "client-a",
-    fingerprint: "fp_bbbbbbbb",
-  })).code, "already_claimed");
-
-  assert.equal((await gift.claim({
-    nick: "Bob",
-    ip: "10.0.0.2",
-    clientId: "client-b",
-    fingerprint: "fp_aaaaaaaa",
-  })).code, "already_claimed");
-
-  assert.equal((await gift.claim({
-    nick: "Bob",
-    ip: "10.0.0.2",
-    clientId: "client-b",
-    fingerprint: "fp_bbbbbbbb",
-  })).ok, true);
+  assert.equal(
+    (await gift.claim({ nick: "Alice", ...sameNetwork })).code,
+    "already_claimed"
+  );
 });
 
 test("nick inexato nao envia", async (t) => {

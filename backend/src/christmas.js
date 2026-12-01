@@ -254,7 +254,7 @@ function pruneState(state, nowMs) {
   );
 }
 
-function findBlock(state, { nickKey, ipKey, clientKey, fpKey, cutoff }) {
+function findBlock(state, { nickKey, cutoff }) {
   const claims = claimsOf(state);
   if (
     nickKey &&
@@ -263,30 +263,6 @@ function findBlock(state, { nickKey, ipKey, clientKey, fpKey, cutoff }) {
     )
   ) {
     return "nick";
-  }
-  if (
-    ipKey &&
-    claims.some(
-      (claim) => claim.ip_key === ipKey && activeClaim(claim, cutoff)
-    )
-  ) {
-    return "ip";
-  }
-  if (
-    clientKey &&
-    claims.some(
-      (claim) => claim.client_id === clientKey && activeClaim(claim, cutoff)
-    )
-  ) {
-    return "client";
-  }
-  if (
-    fpKey &&
-    claims.some(
-      (claim) => claim.fingerprint === fpKey && activeClaim(claim, cutoff)
-    )
-  ) {
-    return "fingerprint";
   }
   return "";
 }
@@ -470,14 +446,11 @@ export function createChristmasGift({
     const ipKey = keyOf(ip);
     const clientKey = keyOf(clientId);
     const fpKey = keyOf(fingerprint);
-    const acquired = [
-      lockName("nick", nickKey),
-      ipKey ? lockName("ip", ipKey) : "",
-      clientKey ? lockName("client", clientKey) : "",
-      fpKey ? lockName("fp", fpKey) : "",
-    ].filter(Boolean);
+    const acquired = [lockName("nick", nickKey)];
 
-    // Duas requisicoes simultaneas do mesmo nick/IP nao podem passar juntas.
+    // Duas requisicoes simultaneas do mesmo nick nao podem passar juntas.
+    // IP, navegador e fingerprint ficam registrados para auditoria, mas nao
+    // bloqueiam outras pessoas que compartilham a mesma rede/dispositivo.
     if (acquired.some((key) => locks.has(key))) {
       return {
         ok: false,
@@ -509,13 +482,7 @@ export function createChristmasGift({
       }
       pruneState(state, startedAt);
 
-      const earlyBlock = findBlock(state, {
-        nickKey,
-        ipKey,
-        clientKey,
-        fpKey,
-        cutoff,
-      });
+      const earlyBlock = findBlock(state, { nickKey, cutoff });
       if (earlyBlock) return already(earlyBlock);
 
       let person = null;
@@ -540,9 +507,6 @@ export function createChristmasGift({
       if (canonicalKey !== nickKey) {
         const lateBlock = findBlock(state, {
           nickKey: canonicalKey,
-          ipKey,
-          clientKey,
-          fpKey,
           cutoff,
         });
         if (lateBlock) return already(lateBlock);

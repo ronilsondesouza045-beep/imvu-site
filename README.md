@@ -522,7 +522,7 @@ O backend usa `ws` com uma conexão de longa duração para o IMQ e processos em
 
 A aba **Natal 2027** substituiu o extrator de look. O usuário digita o nick, o site mostra a wishlist da conta e o backend envia **1 item de até 600 créditos** pela API normal de presentes do site IMVU (`POST /user/user-<bot>/gifts`, com `type: 1` e `product_id`).
 
-- 1 presente por nick, IP, navegador e fingerprint a cada 24h.
+- 1 presente por nick a cada 24h. IP, navegador e fingerprint ficam para auditoria e não bloqueiam outras pessoas na mesma rede/dispositivo.
 - A conta de destino precisa ter um item de até 600 créditos na wishlist; sem item elegível, não envia.
 - O bot precisa ter **créditos pagos** para comprar o item.
 - O IMVU pode aplicar limites e recusar o envio.
