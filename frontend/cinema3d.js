@@ -262,29 +262,18 @@
           Array.isArray(sceneCamera?.position) &&
           Array.isArray(sceneCamera?.target)
         ) {
-          const scenePosition = new THREE.Vector3(
-            Number(sceneCamera.position[0]) || 0,
-            Number(sceneCamera.position[1]) || 0,
-            Number(sceneCamera.position[2]) || 0
-          );
           const roomCenter = new THREE.Vector3(centerX, 1.15, centerZ);
-          const offset = new THREE.Vector3().subVectors(scenePosition, roomCenter);
-          offset.y = 0;
-          if (offset.lengthSq() < 1e-4) offset.set(0, 0, 1);
-          offset.normalize().multiplyScalar(
-            Math.max(8, scenePosition.distanceTo(roomCenter) + 4)
-          );
-          const overview = roomCenter.clone().add(offset);
-          overview.y = 3.6;
-          camera.position.copy(overview);
-          camera.fov = Number(sceneCamera.fov) || 45;
+          const inset = Math.min(1.2, Math.max(0.35, Number(size.z) * 0.08));
+          const eyeZ = box.max.z - inset;
+          camera.position.set(centerX, 1.95, eyeZ);
+          camera.fov = Math.max(50, Number(sceneCamera.fov) || 45);
           camera.near = Math.max(0.05, Number(sceneCamera.near) || 0.3);
           camera.far = Math.max(500, Number(sceneCamera.far) || 1000);
           camera.updateProjectionMatrix();
           const target = roomCenter;
           if (controls) {
             controls.target.copy(target);
-            controls.minDistance = 1.5;
+            controls.minDistance = 1.2;
             controls.maxDistance = 100;
             controls.update();
           } else {
