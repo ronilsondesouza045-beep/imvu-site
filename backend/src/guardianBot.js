@@ -1,7 +1,6 @@
 import "dotenv/config";
 import { Client } from "@imvu/client";
 import { Bot } from "@imvu/bot";
-import { XmlRpcGateway } from "@imvu/xmlrpc";
 import {
   gerarResposta,
   podeResponder,
@@ -32,6 +31,14 @@ import { parseRecentRoomsEnvelope } from "./imvu.js";
  */
 
 const clean = (value) => String(value ?? "").trim();
+
+function creditTransferFault(code, message, cause) {
+  const error = new Error(message);
+  error.name = "CreditTransferFault";
+  error.code = code;
+  if (cause) error.cause = cause;
+  return error;
+}
 
 const PLACEHOLDERS = new Set([
   "seu_email_do_bot@gmail.com",
@@ -98,7 +105,6 @@ class GuardianBot {
   constructor() {
     this.client = null;
     this.bot = null;
-    this.creditGateway = null;
     this.loginPromise = null;
     this.loginBlockedUntil = 0;
     this.loginFailures = 0;
@@ -417,35 +423,44 @@ class GuardianBot {
     }
     if (!tx) throw preflight("Transaction ID ausente.");
 
-    const credentials = this.credentials();
-    if (!credentials.configured) {
-      throw preflight("Bot nao configurado para enviar creditos.");
+    let recipientId = "";
+    try {
+      recipientId = clean(await this.client.utils.id(to, true));
+    } catch (error) {
+      throw creditTransferFault(
+        "recipient_not_found",
+        `Nao encontrei o usuario ${to} no IMVU.`,
+        error
+      );
     }
-    const giver = clean(
-      credentials.username || this.username || credentials.email
+    if (!recipientId) {
+      throw creditTransferFault(
+        "recipient_not_found",
+        `Nao encontrei o usuario ${to} no IMVU.`
+      );
+    }
+
+    const giverId = clean(
+      this.client.rest?.cid || this.client.account?.id || ""
     );
-    if (!giver || !credentials.password) {
-      throw preflight("Credenciais do bot ausentes.");
-    }
+    if (!giverId) throw preflight("ID da conta do bot indisponivel.");
 
-    if (!this.creditGateway) {
-      this.creditGateway = new XmlRpcGateway({
-        endpoints: {
-          client:
-            process.env.IMVU_GATEWAY_URL ||
-            "https://secure.imvu.com/api/xmlrpc/gateway.php",
-        },
-      });
-    }
-
+    // Endpoint normal do site (Next Gift), nao o gateway de reseller.
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 30_000);
     try {
-      const result = await this.creditGateway.call(
-        "gateway.giveCreditsAndProducts2",
-        [tx, giver, credentials.password, to, value, []],
-        { signal: controller.signal }
-      );
+      const result = await this.client.request(`/user/user-${giverId}/gifts`, {
+        method: "POST",
+        signal: controller.signal,
+        data: {
+          message: "",
+          is_thank_you: false,
+          txn_id: tx,
+          type: 0,
+          credit_amount: value,
+          id: `https://api.imvu.com/user/user-${recipientId}`,
+        },
+      });
       const preview = Array.isArray(result)
         ? result.map((item) => String(item)).join(" | ").slice(0, 300)
         : String(JSON.stringify(result)).slice(0, 300);
@@ -453,6 +468,73 @@ class GuardianBot {
         `[guardian] creditos enviados: ${value} -> ${to} (${tx}) ${preview}`
       );
       return result;
+    } catch (error) {
+      const apiCode = clean(
+        error?.apiCode ||
+          error?.response?.api_error_code ||
+          error?.body?.api_error_code ||
+          ""
+      ).toLowerCase();
+      const text = `${apiCode} ${String(error?.message || "")}`.toLowerCase();
+
+      if (/email|e-mail|verif/.test(text)) {
+        throw creditTransferFault(
+          "recipient_email_unverified",
+          "O destinatario precisa verificar o e-mail no IMVU antes de receber creditos.",
+          error
+        );
+      }
+      if (/insufficient|not enough|sem saldo|no credits/.test(text)) {
+        throw creditTransferFault(
+          "insufficient_credits",
+          "O bot ficou sem saldo para esse envio.",
+          error
+        );
+      }
+      if (
+        /not found|no users|unknown user|invalid.*user|user.*not found|invalid.*recipient/.test(
+          text
+        )
+      ) {
+        throw creditTransferFault(
+          "recipient_not_found",
+          `Nao encontrei o usuario ${to} no IMVU.`,
+          error
+        );
+      }
+      if (/24 hours|limit|too many|exceeded|transfer.*blocked/.test(text)) {
+        throw creditTransferFault(
+          "rate_limited",
+          "O IMVU limitou a transferencia agora.",
+          error
+        );
+      }
+      if (/2fa|two.factor|two factor/.test(text)) {
+        throw creditTransferFault(
+          "two_factor",
+          "O envio de creditos do bot esta bloqueado por 2FA.",
+          error
+        );
+      }
+      if (/password|login|credentials|auth/.test(text)) {
+        throw creditTransferFault(
+          "auth_failed",
+          "O IMVU recusou as credenciais do bot.",
+          error
+        );
+      }
+      if (error?.name === "AbortError") {
+        throw creditTransferFault(
+          "transfer_failed",
+          "O envio demorou demais para responder.",
+          error
+        );
+      }
+      throw creditTransferFault(
+        "transfer_failed",
+        String(error?.message || "O IMVU recusou o envio do presente."),
+        error
+      );
     } finally {
       clearTimeout(timer);
     }

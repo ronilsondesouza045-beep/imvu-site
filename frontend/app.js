@@ -3097,7 +3097,7 @@
       case "two_factor":
         return "O envio está bloqueado por 2FA no bot. O dono precisa ajustar.";
       case "email_verification":
-        return "Uma das contas precisa ter o e-mail verificado no IMVU para receber créditos.";
+        return "O destinatário precisa verificar o e-mail no IMVU antes de receber créditos. Peça para ele confirmar o e-mail e tente de novo.";
       case "limit":
         return "O IMVU limitou a transferência agora. Tente novamente mais tarde.";
       case "auth_failed":

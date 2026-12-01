@@ -178,6 +178,41 @@ test("falha de XML-RPC libera nova tentativa", async (t) => {
   assert.deepEqual(statuses(db), ["failed", "sent"]);
 });
 
+test("e-mail nao verificado libera nova tentativa", async (t) => {
+  let fail = true;
+  const { db, gift } = setup({
+    giveCredits: async () => {
+      if (fail) {
+        const error = new Error("recipient email is not verified");
+        error.name = "CreditTransferFault";
+        error.code = "recipient_email_unverified";
+        throw error;
+      }
+      return ["ok"];
+    },
+  });
+  t.after(() => db.close());
+
+  const first = await gift.claim({
+    nick: "Alice",
+    ip: "1.1.1.1",
+    clientId: "client-aaaa",
+    fingerprint: "fp_11111111",
+  });
+  assert.equal(first.code, "email_verification");
+  assert.deepEqual(statuses(db), ["failed"]);
+
+  fail = false;
+  const second = await gift.claim({
+    nick: "Alice",
+    ip: "1.1.1.1",
+    clientId: "client-aaaa",
+    fingerprint: "fp_11111111",
+  });
+  assert.equal(second.ok, true);
+  assert.deepEqual(statuses(db), ["failed", "sent"]);
+});
+
 test("erro indeterminado bloqueia para evitar envio duplo", async (t) => {
   const { db, gift } = setup({
     giveCredits: async () => {

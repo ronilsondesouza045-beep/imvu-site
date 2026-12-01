@@ -520,7 +520,7 @@ O backend usa `ws` com uma conexão de longa duração para o IMQ e processos em
 
 ## Presente de Natal 2027
 
-A aba **Natal 2027** substituiu o extrator de look. O usuário digita o nick, o backend confere o saldo pago do bot e envia **200 créditos** pelo gateway legado do IMVU (`gateway.giveCreditsAndProducts2`, em `secure.imvu.com/api/xmlrpc/gateway.php`).
+A aba **Natal 2027** substituiu o extrator de look. O usuário digita o nick, o backend confere o saldo pago do bot e envia **200 créditos** pela API normal de presentes do site IMVU (`POST /user/user-<bot>/gifts`, com `type: 0` e `credit_amount`).
 
 - 1 resgate por nick, IP, navegador e fingerprint a cada 24h.
 - O bot precisa ter **créditos pagos**; `promo_credits` não são transferíveis.
@@ -538,7 +538,7 @@ O backend carrega o estado e salva o registro `pending` **antes** de transferir;
 
 Para quem usar um Render Disk/disco persistente, basta apontar `CHRISTMAS_DB=/var/data/christmas.db`; o backend usa SQLite local.
 
-Envs opcionais: `CHRISTMAS_CREDITS` (padrão 200), `CHRISTMAS_DAILY_BUDGET` (0 = sem teto; o saldo do bot é o limite) e `IMVU_GATEWAY_URL`.
+Envs opcionais: `CHRISTMAS_CREDITS` (padrão 200) e `CHRISTMAS_DAILY_BUDGET` (0 = sem teto; o saldo do bot é o limite).
 
 ---
 

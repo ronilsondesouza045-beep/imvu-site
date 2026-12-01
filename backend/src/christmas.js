@@ -50,7 +50,10 @@ function receiptText(result) {
 }
 
 function isFault(error) {
-  return error?.name === "XmlRpcFault";
+  return (
+    error?.name === "XmlRpcFault" ||
+    error?.name === "CreditTransferFault"
+  );
 }
 
 function isPreflight(error) {
@@ -93,6 +96,48 @@ function failedResult(result) {
 
 function friendlyFault(error) {
   const text = faultText(error).toLowerCase();
+  const code = String(error?.code || "").toLowerCase();
+  if (code === "recipient_email_unverified") {
+    return {
+      code: "email_verification",
+      error:
+        "O destinatario precisa verificar o e-mail no IMVU antes de receber creditos.",
+    };
+  }
+  if (code === "insufficient_credits") {
+    return {
+      code: "no_balance",
+      error:
+        "O bot ficou sem saldo para esse envio. Tente novamente mais tarde.",
+    };
+  }
+  if (code === "recipient_not_found") {
+    return {
+      code: "not_found",
+      error: "Nick nao encontrado no IMVU. Confira o nick e tente de novo.",
+    };
+  }
+  if (code === "rate_limited") {
+    return {
+      code: "limit",
+      error:
+        "O IMVU limitou a transferencia agora. Tente novamente mais tarde.",
+    };
+  }
+  if (code === "two_factor") {
+    return {
+      code: "two_factor",
+      error:
+        "O envio de creditos do bot esta bloqueado por 2FA. O dono precisa ajustar.",
+    };
+  }
+  if (code === "auth_failed") {
+    return {
+      code: "auth_failed",
+      error:
+        "O IMVU recusou as credenciais do bot. O dono precisa conferir a senha.",
+    };
+  }
   if (
     /insufficient|not enough|sem saldo|saldo insuficiente|no credits/.test(text)
   ) {
