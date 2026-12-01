@@ -126,6 +126,9 @@
     <main class="relative z-10 mx-auto max-w-6xl px-5 pb-16">
       <nav class="view-tabs" aria-label="Seções do site">
         <button id="tabRadar" class="view-tab is-active" type="button" data-view="radar">📡 Radar</button>
+        <button id="tabRooms" class="view-tab" type="button" data-view="rooms">
+          🔎 <span class="tab-label-full">Raio-X de Salas</span><span class="tab-label-short">Raio-X</span>
+        </button>
         <button id="tabGuardian" class="view-tab" type="button" data-view="guardian">
           🛡️ <span class="tab-label-full">Ferramentas para Sala</span><span class="tab-label-short">Sala</span>
         </button>
@@ -435,6 +438,99 @@
 
       </div>
 
+      <div id="roomsView" class="hidden">
+        <section class="rooms-hero">
+          <div class="rooms-hero-copy">
+            <span class="eyebrow">Raio-X · salas vistas pelo radar</span>
+            <h1 class="font-display rooms-title">Onde essa pessoa esteve?</h1>
+            <p class="rooms-lead">
+              Digite o nick ou CID e veja o perfil, as salas que o radar observou,
+              quem estava junto e o visual 3D da sala.
+            </p>
+            <form id="roomsForm" class="rooms-form" novalidate>
+              <label class="sr-only" for="roomsInput">Nick ou CID do IMVU</label>
+              <input
+                id="roomsInput"
+                class="rooms-input"
+                type="text"
+                placeholder="Nick ou CID do IMVU"
+                autocomplete="off"
+                autocapitalize="off"
+                spellcheck="false"
+                maxlength="64"
+                aria-label="Nick ou CID do IMVU"
+              />
+              <button id="roomsBtn" class="btn-primary rooms-btn" type="submit">Investigar</button>
+            </form>
+            <p id="roomsHint" class="rooms-hint">
+              O histórico mostra o que o radar viu. Salas privadas e momentos fora do radar podem não aparecer.
+            </p>
+          </div>
+          <div class="rooms-hero-art" aria-hidden="true">
+            <div class="rooms-orbit rooms-orbit-a"></div>
+            <div class="rooms-orbit rooms-orbit-b"></div>
+            <div class="rooms-hero-card">
+              <span class="rooms-hero-card-label">Raio-X</span>
+              <strong>perfil + salas + 3D</strong>
+              <div class="rooms-hero-lines"><span></span><span></span><span></span></div>
+              <div class="rooms-hero-rooms"><i></i><i></i><i></i></div>
+            </div>
+          </div>
+        </section>
+
+        <div id="roomsStatus" class="rooms-status hidden" role="status" aria-live="polite">
+          <span class="rooms-spinner" aria-hidden="true"></span>
+          <span id="roomsStatusText">Lendo o radar...</span>
+        </div>
+        <div id="roomsError" class="rooms-error hidden" role="alert"></div>
+
+        <section id="roomsResult" class="rooms-result hidden">
+          <article class="rooms-profile card">
+            <div id="roomsProfileAvatar" class="rooms-profile-avatar"></div>
+            <div class="rooms-profile-main">
+              <div class="rooms-profile-topline">
+                <div>
+                  <h2 id="roomsProfileName" class="font-display">—</h2>
+                  <div id="roomsProfileUsername" class="rooms-profile-username">@—</div>
+                  <div id="roomsProfileCid" class="mono rooms-profile-cid">cid —</div>
+                </div>
+                <a id="roomsProfileLink" class="btn-ghost rooms-profile-link" href="#" target="_blank" rel="noopener noreferrer">Abrir perfil</a>
+              </div>
+              <div id="roomsProfileBadges" class="rooms-profile-badges"></div>
+              <div id="roomsProfileStats" class="rooms-stats"></div>
+              <div id="roomsProfileCurrent" class="rooms-current hidden"></div>
+            </div>
+          </article>
+
+          <div class="rooms-toolbar">
+            <div class="rooms-toolbar-title">
+              <span class="eyebrow-sm">Salas observadas</span>
+              <strong id="roomsCount">0 salas</strong>
+            </div>
+            <div class="rooms-toolbar-actions">
+              <label class="rooms-select-label" for="roomsWindow">Período</label>
+              <select id="roomsWindow" class="rooms-select" aria-label="Período do histórico">
+                <option value="168">7 dias</option>
+                <option value="720" selected>30 dias</option>
+                <option value="2160">90 dias</option>
+              </select>
+              <label class="rooms-select-label" for="roomsSort">Ordenar</label>
+              <select id="roomsSort" class="rooms-select" aria-label="Ordenar salas">
+                <option value="recent">Mais recentes</option>
+                <option value="visits">Mais visitadas</option>
+                <option value="name">Nome</option>
+              </select>
+            </div>
+          </div>
+          <div id="roomsGrid" class="rooms-grid" aria-live="polite"></div>
+          <div id="roomsEmpty" class="rooms-empty hidden">
+            <strong>Nenhuma sala observada ainda.</strong>
+            <p>O radar só registra o que consegue ver. Deixe o nick em vigilância por um tempo e volte.</p>
+          </div>
+          <p class="rooms-note">Fonte: observações do radar no período selecionado. O IMVU pode ocultar sala atual e participantes.</p>
+        </section>
+      </div>
+
       <div id="lookView" class="hidden">
         <section class="christmas-shell" aria-labelledby="natalTitle">
           <div class="christmas-art-wrap">
@@ -542,9 +638,249 @@
         </div>
       </div>
 
+      <div id="rooms3dOverlay" class="rooms-3d-overlay hidden" aria-hidden="true"></div>
+      <section
+        id="rooms3dModal"
+        class="rooms-3d-modal hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="rooms3dTitle"
+        aria-hidden="true"
+      >
+        <header class="rooms-3d-head">
+          <div class="min-w-0">
+            <div class="eyebrow-sm">Sala em 3D · visual aproximado</div>
+            <h2 id="rooms3dTitle" class="font-display">—</h2>
+            <div id="rooms3dMeta" class="mono">—</div>
+          </div>
+          <div class="rooms-3d-head-actions">
+            <a id="rooms3dWebLink" class="btn-ghost" href="#" target="_blank" rel="noopener noreferrer">Abrir no IMVU</a>
+            <button id="rooms3dClose" class="rooms-3d-close" type="button" aria-label="Fechar 3D">×</button>
+          </div>
+        </header>
+        <div id="rooms3dViewport" class="rooms-3d-viewport">
+          <div id="rooms3dWrap" class="cinema-3d-wrap hidden">
+            <div id="rooms3dLoading" class="cinema-3d-loading">
+              <span class="cinema-3d-spinner"></span>
+              <span id="rooms3dLoadingText">Carregando a sala em 3D...</span>
+            </div>
+          </div>
+          <div id="rooms3dFallback" class="rooms-3d-fallback hidden">
+            <img id="rooms3dFallbackImage" alt="" />
+            <div>
+              <strong>Não consegui montar o 3D agora.</strong>
+              <p>Abra a sala no IMVU para ver o ambiente completo.</p>
+              <a id="rooms3dFallbackLink" class="btn-primary" href="#" target="_blank" rel="noopener noreferrer">Abrir no IMVU</a>
+            </div>
+          </div>
+          <div class="rooms-3d-hint">Arraste para orbitar · roda para zoom</div>
+        </div>
+      </section>
+
+      <div id="termsGate" class="terms-gate hidden" aria-hidden="true">
+        <div class="terms-backdrop"></div>
+        <section
+          id="termsCard"
+          class="terms-card"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="termsTitle"
+        >
+          <header class="terms-head">
+            <div>
+              <div class="eyebrow">IMVU Radar · site independente</div>
+              <h2 id="termsTitle" class="font-display">Termos de Uso e Privacidade</h2>
+              <p id="termsVersion">Versão 1.0 · 01/12/2026</p>
+            </div>
+            <button id="termsClose" class="terms-close" type="button" aria-label="Fechar" hidden>×</button>
+          </header>
+
+          <div class="terms-alert">
+            <strong>Site de terceiros.</strong> Este projeto não é afiliado, endossado ou
+            patrocinado pela IMVU/Together Labs. “IMVU” e as marcas relacionadas
+            pertencem aos seus respectivos donos.
+          </div>
+
+          <div id="termsBody" class="terms-body" tabindex="0">
+            <h3>1. Aceitação</h3>
+            <p>
+              Ao acessar ou usar o IMVU Radar, você declara que leu, entendeu e
+              concorda com estes Termos de Uso e com a Política de Privacidade
+              abaixo. Se não concordar, não use o site. O aceite é registrado no
+              seu navegador para que o site não peça novamente a cada visita.
+            </p>
+
+            <h3>2. O que é este site</h3>
+            <p>
+              O IMVU Radar é um projeto independente de terceiros, feito por fãs e
+              sem qualquer vínculo, afiliação, endosso, patrocínio ou representação
+              da IMVU ou da Together Labs. O site consulta dados públicos do IMVU e
+              mantém observações próprias de salas para exibir radar, histórico,
+              perfis, looks e uma visualização 3D aproximada. Não somos a IMVU e não
+              falamos em nome dela.
+            </p>
+
+            <h3>3. Dados exibidos e precisão</h3>
+            <p>
+              As informações podem estar incompletas, atrasadas ou incorretas. O
+              radar só mostra o que conseguiu observar; salas privadas, momentos sem
+              observação e participantes ocultos podem não aparecer. O visual 3D é
+              uma reconstrução aproximada e pode não refletir a sala naquele
+              instante. Não há garantia de disponibilidade, continuidade ou acerto
+              dos dados.
+            </p>
+
+            <h3>4. Uso permitido e proibido</h3>
+            <p>Você se compromete a não usar o site para:</p>
+            <ul>
+              <li>perseguir, assediar, ameaçar, expor, constranger ou praticar doxxing contra qualquer pessoa;</li>
+              <li>violar leis, direitos de terceiros ou os termos de uso do IMVU;</li>
+              <li>tentar invadir, derrubar, contornar limites de taxa, burlar a segurança ou explorar falhas do site;</li>
+              <li>fazer scraping abusivo, automação em massa, spam ou revenda dos dados sem autorização;</li>
+              <li>personificar outra pessoa ou usar o site para fraude, golpe ou obtenção de vantagem indevida.</li>
+            </ul>
+            <p>
+              O site é para informação e entretenimento. A responsabilidade pelo uso
+              dos dados e pelas decisões tomadas a partir deles é inteiramente sua.
+            </p>
+
+            <h3>5. Privacidade e dados coletados</h3>
+            <p>
+              Para operar o radar, os alertas, o histórico, a segurança e o presente
+              de Natal, podemos tratar: nicks, CIDs e dados públicos de perfil; salas
+              observadas, horários e companhias registradas; endereço IP,
+              user-agent, identificadores do navegador e impressão do dispositivo;
+              preferências no localStorage; inscrição de notificações push; e dados
+              do resgate de créditos (nick, IP, identificadores do navegador,
+              dispositivo, valor, identificador da transação e status). Também
+              mantemos logs técnicos do servidor.
+            </p>
+            <p>
+              Não pedimos sua senha do IMVU, não acessamos sua conta e não pedimos
+              dados de cartão. As credenciais usadas pelo bot/rastreador ficam
+              somente no servidor. Não vendemos dados pessoais e não usamos esses
+              dados para publicidade comportamental.
+            </p>
+            <p>
+              Finalidades: executar o serviço, mostrar histórico e alertas, prevenir
+              abuso e fraude, proteger o site, cumprir obrigações legais e responder
+              a solicitações. O tratamento se apoia no legítimo interesse de
+              operação e segurança e, quando aplicável, no seu consentimento.
+            </p>
+
+            <h3>6. Retenção e onde os dados ficam</h3>
+            <p>
+              O histórico de salas é mantido pelo período configurado no radar (até
+              90 dias) enquanto o serviço mantém o banco. O controle do presente de
+              Natal fica em um repositório privado no GitHub e é mantido por até 30
+              dias para auditoria; o bloqueio de 24 horas considera os registros
+              ativos. Logs e identificadores de segurança podem ser mantidos pelo
+              tempo necessário para proteger o serviço.
+            </p>
+            <p>
+              O site roda no Render (Estados Unidos), usa o GitHub para o estado
+              privado do presente e consulta a API do IMVU. O Render no plano
+              gratuito pode reiniciar e recriar o banco local; nesse caso, o
+              histórico de salas pode ser perdido. O controle do presente de 24
+              horas é persistido no GitHub justamente para não ser zerado por
+              reinícios ou deploys.
+            </p>
+
+            <h3>7. Compartilhamento e terceiros</h3>
+            <p>
+              Os dados podem transitar por provedores necessários ao serviço: Render
+              (hospedagem), GitHub (estado privado e código), IMVU (APIs públicas)
+              e CDNs usados pela interface, como Google Fonts, Tailwind e jsDelivr
+              (Three.js). Esses provedores podem registrar IP e dados técnicos de
+              acordo com suas próprias políticas. Não vendemos dados. Podemos
+              divulgar informações se formos legalmente obrigados ou para proteger
+              direitos e segurança.
+            </p>
+
+            <h3>8. Segurança</h3>
+            <p>
+              Adotamos HTTPS, validação de entrada, limites de requisição,
+              credenciais apenas no servidor e repositório privado para o estado do
+              presente. Nenhum sistema é 100% seguro. Você é responsável por manter
+              sua conta do IMVU protegida, com senha forte e 2FA. Não envie senhas,
+              documentos ou dados sensíveis pelo site.
+            </p>
+
+            <h3>9. Créditos e presente de Natal</h3>
+            <p>
+              O presente de 200 créditos é enviado pelo bot, quando houver saldo
+              pago e as regras do IMVU permitirem. Créditos promocionais não são
+              transferíveis. O IMVU pode exigir e-mail verificado nas duas contas,
+              aplicar limites, bloquear transferências recém-compradas por 24 horas
+              ou recusar o envio. Não há garantia de recebimento e não cobramos por
+              isso. Tentativas de burlar o limite de 24 horas, usar contas
+              múltiplas, automação ou fraude podem ser bloqueadas. O presente não é
+              uma promessa de pagamento, investimento ou direito adquirido.
+            </p>
+
+            <h3>10. Propriedade intelectual</h3>
+            <p>
+              O código e a identidade visual do IMVU Radar pertencem ao seu
+              proprietário. Marcas, avatares, produtos e conteúdos do IMVU pertencem
+              à IMVU ou aos seus respectivos titulares. O site não concede licença
+              sobre esses conteúdos. Se você acredita que algo viola um direito,
+              entre em contato pelo repositório.
+            </p>
+
+            <h3>11. Limitação de responsabilidade</h3>
+            <p>
+              O site é fornecido “como está”, sem garantias de qualquer tipo. Na
+              máxima extensão permitida pela lei, não nos responsabilizamos por
+              danos diretos ou indiretos, perda de dados, lucros cessantes, ações do
+              IMVU, banimentos, bloqueios, imprecisões, indisponibilidade ou uso que
+              você faça das informações. Você usa o site por sua conta e risco.
+            </p>
+
+            <h3>12. Idade e capacidade</h3>
+            <p>
+              Você declara ter 18 anos ou mais e capacidade legal para aceitar estes
+              termos. Se for menor, não use o site. O IMVU e os conteúdos exibidos
+              podem ter regras e classificações próprias.
+            </p>
+
+            <h3>13. Seus direitos e contato</h3>
+            <p>
+              Nos termos da LGPD, você pode solicitar acesso, correção, exclusão,
+              portabilidade ou oposição ao tratamento de dados pessoais. Como grande
+              parte das informações exibidas é pública no IMVU, a correção pode
+              depender de alteração na própria conta do IMVU. Para exercer direitos,
+              remover um histórico ou relatar abuso, abra uma issue em
+              github.com/ronilsondesouza045-beep/imvu-site/issues. Também é possível
+              limpar o localStorage e as notificações no seu navegador.
+            </p>
+
+            <h3>14. Alterações e lei aplicável</h3>
+            <p>
+              Podemos atualizar estes termos e a política. A versão vigente será
+              exibida no site e um novo aceite pode ser solicitado. O uso contínuo
+              após a atualização significa concordância. Estes termos são regidos
+              pelas leis do Brasil, sem prejuízo de normas de proteção ao
+              consumidor aplicáveis. Este texto é um modelo de transparência e não
+              substitui aconselhamento jurídico.
+            </p>
+          </div>
+
+          <footer class="terms-actions">
+            <p id="termsDeclineNote" class="terms-decline-note hidden">
+              Você precisa aceitar os termos para usar o site.
+            </p>
+            <button id="termsDecline" class="btn-ghost" type="button">Não aceito</button>
+            <button id="termsAccept" class="btn-primary" type="button" disabled>Li e aceito</button>
+          </footer>
+        </section>
+      </div>
+
       <footer id="mainFooter" class="mt-8 flex flex-col items-center justify-between gap-2 border-t border-white/5 pt-5 text-[11px] text-slate-600 sm:flex-row">
         <span>Dados via api.imvu.com e wss-imq.imvu.com</span>
-        <span class="mono">IMVU Radar Web · v1.0.0</span>
+        <span class="footer-links">
+          <button id="termsLink" class="terms-link" type="button">Termos e Privacidade</button>
+          <span class="mono">IMVU Radar Web · v1.0.0</span>
+        </span>
       </footer>
     </main>
 
@@ -687,9 +1023,7 @@
       </div>
     </div>
 
-    <script src="config.js"></script>
-    <script src="app.js"></script>
-    <script src="guardian.js"></script>
+    <script src="terms.js"></script>
     <script>
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => {

@@ -168,6 +168,40 @@
     natalSuccess: $("#natalSuccess"),
     natalSuccessText: $("#natalSuccessText"),
     natalSuccessCode: $("#natalSuccessCode"),
+    roomsForm: $("#roomsForm"),
+    roomsInput: $("#roomsInput"),
+    roomsBtn: $("#roomsBtn"),
+    roomsHint: $("#roomsHint"),
+    roomsStatus: $("#roomsStatus"),
+    roomsStatusText: $("#roomsStatusText"),
+    roomsError: $("#roomsError"),
+    roomsResult: $("#roomsResult"),
+    roomsProfileAvatar: $("#roomsProfileAvatar"),
+    roomsProfileName: $("#roomsProfileName"),
+    roomsProfileUsername: $("#roomsProfileUsername"),
+    roomsProfileCid: $("#roomsProfileCid"),
+    roomsProfileLink: $("#roomsProfileLink"),
+    roomsProfileBadges: $("#roomsProfileBadges"),
+    roomsProfileStats: $("#roomsProfileStats"),
+    roomsProfileCurrent: $("#roomsProfileCurrent"),
+    roomsCount: $("#roomsCount"),
+    roomsWindow: $("#roomsWindow"),
+    roomsSort: $("#roomsSort"),
+    roomsGrid: $("#roomsGrid"),
+    roomsEmpty: $("#roomsEmpty"),
+    rooms3dOverlay: $("#rooms3dOverlay"),
+    rooms3dModal: $("#rooms3dModal"),
+    rooms3dClose: $("#rooms3dClose"),
+    rooms3dTitle: $("#rooms3dTitle"),
+    rooms3dMeta: $("#rooms3dMeta"),
+    rooms3dWebLink: $("#rooms3dWebLink"),
+    rooms3dViewport: $("#rooms3dViewport"),
+    rooms3dWrap: $("#rooms3dWrap"),
+    rooms3dLoading: $("#rooms3dLoading"),
+    rooms3dLoadingText: $("#rooms3dLoadingText"),
+    rooms3dFallback: $("#rooms3dFallback"),
+    rooms3dFallbackImage: $("#rooms3dFallbackImage"),
+    rooms3dFallbackLink: $("#rooms3dFallbackLink"),
   };
 
   // ---------------- utilidades ----------------
@@ -3142,6 +3176,574 @@
   const savedNatalNick = safeStorage.get("natal:nick");
   if (savedNatalNick && els.natalInput && !els.natalInput.value) {
     els.natalInput.value = savedNatalNick;
+  }
+
+  // ---------------- raio-x de salas ----------------
+
+  const roomsState = {
+    busy: false,
+    data: null,
+    query: "",
+    sort: "recent",
+    windowHours: 720,
+    requestId: 0,
+  };
+  const rooms3dState = { requestId: 0, room: null };
+
+  function roomsSetBusy(busy) {
+    roomsState.busy = Boolean(busy);
+    if (els.roomsBtn) {
+      els.roomsBtn.disabled = Boolean(busy);
+      els.roomsBtn.textContent = busy ? "Lendo..." : "Investigar";
+    }
+    els.roomsStatus?.classList.toggle("hidden", !busy);
+    if (busy && els.roomsStatusText) {
+      els.roomsStatusText.textContent = "Lendo perfil e salas...";
+    }
+  }
+
+  function roomsSetError(message) {
+    if (!els.roomsError) return;
+    els.roomsError.textContent = message || "";
+    els.roomsError.classList.toggle("hidden", !message);
+  }
+
+  function roomsRelative(value) {
+    const timestamp = Date.parse(value || "");
+    if (!Number.isFinite(timestamp)) return "—";
+    const diff = Date.now() - timestamp;
+    if (diff < 0) return "agora";
+    const minutes = Math.floor(diff / 60_000);
+    if (minutes < 1) return "agora";
+    if (minutes < 60) return `há ${minutes}min`;
+    const hours = Math.floor(minutes / 60);
+    if (hours < 24) return `há ${hours}h`;
+    const days = Math.floor(hours / 24);
+    if (days < 7) return `há ${days}d`;
+    return new Date(timestamp).toLocaleDateString("pt-BR");
+  }
+
+  function roomsDate(value) {
+    const timestamp = Date.parse(value || "");
+    if (!Number.isFinite(timestamp)) return "—";
+    return new Date(timestamp).toLocaleDateString("pt-BR", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+    });
+  }
+
+  function roomsWindowLabel(hours) {
+    const value = Number(hours) || 720;
+    if (value >= 2160) return "90 dias";
+    if (value >= 720) return "30 dias";
+    if (value >= 168) return "7 dias";
+    return `${Math.max(1, Math.round(value / 24))} dias`;
+  }
+
+  function roomsInitials(name) {
+    const clean = String(name || "")
+      .replace(/[^\p{L}\p{N}]+/gu, " ")
+      .trim();
+    if (!clean) return "3D";
+    const parts = clean.split(/\s+/).filter(Boolean);
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return `${parts[0][0] || ""}${parts[1][0] || ""}`.toUpperCase() || "3D";
+  }
+
+  function roomsStat(label, value, title = "") {
+    const item = document.createElement("div");
+    item.className = "rooms-stat";
+    const labelEl = document.createElement("span");
+    labelEl.textContent = label;
+    const valueEl = document.createElement("strong");
+    valueEl.textContent = String(value);
+    if (title) valueEl.title = title;
+    item.append(labelEl, valueEl);
+    return item;
+  }
+
+  function roomsRenderProfile(profile, stats, allRooms) {
+    if (!profile) return;
+    const person = {
+      displayName: profile.displayName || profile.username || profile.cid,
+      username: profile.username || "",
+      cid: profile.cid || "",
+      avatar: profile.avatar || "",
+      portrait: profile.portrait || "",
+      thumbnail: profile.thumbnail || "",
+      render: profile.render || "",
+    };
+    if (els.roomsProfileAvatar) {
+      const avatar = createAvatar(person, "profile-avatar");
+      els.roomsProfileAvatar.replaceChildren(avatar);
+    }
+    if (els.roomsProfileName) {
+      els.roomsProfileName.textContent =
+        profile.displayName || profile.username || profile.cid || "—";
+    }
+    if (els.roomsProfileUsername) {
+      els.roomsProfileUsername.textContent = `@${profile.username || profile.cid || "—"}`;
+    }
+    if (els.roomsProfileCid) {
+      els.roomsProfileCid.textContent = `cid ${profile.cid || "—"}`;
+    }
+    if (els.roomsProfileLink) {
+      const url = profileWebUrl(profile.username, profile.cid);
+      els.roomsProfileLink.href = url || "#";
+      els.roomsProfileLink.classList.toggle("hidden", !url);
+    }
+    if (els.roomsProfileBadges) {
+      els.roomsProfileBadges.replaceChildren();
+      els.roomsProfileBadges.appendChild(
+        makeBadge(profile.online ? "online" : "offline", profile.online ? "tag-online" : "tag-offline")
+      );
+      if (profile.isVip) els.roomsProfileBadges.appendChild(makeBadge("VIP", "tag-vip"));
+      if (profile.isAp) els.roomsProfileBadges.appendChild(makeBadge("AP", "tag-ap"));
+      if (profile.isAgeVerified || profile.isAdult) {
+        els.roomsProfileBadges.appendChild(makeBadge("18+", "tag-adult"));
+      }
+    }
+    if (els.roomsProfileStats) {
+      els.roomsProfileStats.replaceChildren(
+        roomsStat("Salas", Number(stats?.totalRooms) || 0),
+        roomsStat("Visitas", Number(stats?.totalVisits) || 0),
+        roomsStat(
+          "Primeira vez",
+          stats?.firstSeenAt ? roomsDate(stats.firstSeenAt) : "—",
+          stats?.firstSeenAt || ""
+        ),
+        roomsStat(
+          "Última vez",
+          stats?.lastSeenAt ? roomsRelative(stats.lastSeenAt) : "—",
+          stats?.lastSeenAt || ""
+        )
+      );
+    }
+    if (els.roomsProfileCurrent) {
+      const currentRoom = (allRooms || []).find(
+        (room) => room.roomId === stats?.currentRoomId
+      );
+      if (currentRoom) {
+        const copy = document.createElement("div");
+        copy.className = "rooms-current-copy";
+        const label = document.createElement("span");
+        label.textContent = "Sala atual";
+        const name = document.createElement("strong");
+        name.textContent = currentRoom.name || `Sala ${currentRoom.roomId}`;
+        copy.append(label, name);
+        const actions = document.createElement("div");
+        actions.className = "rooms-current-actions";
+        const three = document.createElement("button");
+        three.type = "button";
+        three.className = "btn-ghost rooms-card-btn is-3d";
+        three.textContent = "3D";
+        three.addEventListener("click", () => openRooms3d(currentRoom));
+        const open = document.createElement("a");
+        open.className = "btn-primary rooms-card-btn";
+        open.href = currentRoom.webLink || `https://www.imvu.com/next/chat/room-${currentRoom.roomId}/`;
+        open.target = "_blank";
+        open.rel = "noopener noreferrer";
+        open.textContent = "Abrir";
+        actions.append(three, open);
+        els.roomsProfileCurrent.replaceChildren(copy, actions);
+        els.roomsProfileCurrent.classList.remove("hidden");
+      } else {
+        els.roomsProfileCurrent.replaceChildren();
+        els.roomsProfileCurrent.classList.add("hidden");
+      }
+    }
+  }
+
+  function roomsSorted() {
+    const list = [...(roomsState.data?.rooms || [])];
+    const sort = roomsState.sort;
+    if (sort === "visits") {
+      list.sort(
+        (a, b) =>
+          (Number(b.visits) || 0) - (Number(a.visits) || 0) ||
+          (Date.parse(b.lastSeenAt) || 0) - (Date.parse(a.lastSeenAt) || 0)
+      );
+    } else if (sort === "name") {
+      list.sort((a, b) =>
+        String(a.name || "").localeCompare(String(b.name || ""), "pt-BR", {
+          sensitivity: "base",
+        })
+      );
+    } else {
+      list.sort(
+        (a, b) =>
+          (Date.parse(b.lastSeenAt) || 0) - (Date.parse(a.lastSeenAt) || 0) ||
+          (Number(b.visits) || 0) - (Number(a.visits) || 0)
+      );
+    }
+    const currentIndex = list.findIndex((room) => room.current);
+    if (currentIndex > 0) {
+      const [current] = list.splice(currentIndex, 1);
+      list.unshift(current);
+    }
+    return list;
+  }
+
+  function roomsCard(room) {
+    const card = document.createElement("article");
+    card.className = `rooms-card${room.current ? " is-current" : ""}`;
+
+    const media = document.createElement("div");
+    media.className = "rooms-card-media";
+    const placeholder = document.createElement("div");
+    placeholder.className = "rooms-card-placeholder";
+    placeholder.textContent = roomsInitials(room.name);
+    media.appendChild(placeholder);
+    if (room.image) {
+      const image = document.createElement("img");
+      image.alt = room.name || `Sala ${room.roomId}`;
+      image.loading = "lazy";
+      image.decoding = "async";
+      image.referrerPolicy = "no-referrer";
+      image.src = proxiedImage(room.image);
+      image.addEventListener("error", () => image.remove());
+      media.appendChild(image);
+    }
+
+    const badges = document.createElement("div");
+    badges.className = "rooms-card-badges";
+    if (room.current) {
+      const current = document.createElement("span");
+      current.className = "rooms-card-badge is-current";
+      current.textContent = "agora";
+      badges.appendChild(current);
+    } else {
+      const seen = document.createElement("span");
+      seen.className = "rooms-card-badge";
+      seen.textContent = room.lastSeenAt ? roomsRelative(room.lastSeenAt) : "sem horário";
+      badges.appendChild(seen);
+    }
+    if (String(room.privacy || "").toLowerCase() === "private") {
+      const priv = document.createElement("span");
+      priv.className = "rooms-card-badge is-private";
+      priv.textContent = "privada";
+      badges.appendChild(priv);
+    }
+    media.appendChild(badges);
+
+    const three = document.createElement("button");
+    three.type = "button";
+    three.className = "rooms-card-3d";
+    three.textContent = "3D";
+    three.setAttribute("aria-label", `Ver ${room.name || "sala"} em 3D`);
+    three.addEventListener("click", () => openRooms3d(room));
+    media.appendChild(three);
+
+    const body = document.createElement("div");
+    body.className = "rooms-card-body";
+    const name = document.createElement("h3");
+    name.className = "rooms-card-name";
+    name.textContent = room.name || `Sala ${room.roomId}`;
+    name.title = name.textContent;
+
+    const meta = document.createElement("div");
+    meta.className = "rooms-card-meta";
+    const id = document.createElement("span");
+    id.className = "mono";
+    id.textContent = `#${room.roomId}`;
+    meta.appendChild(id);
+    if (room.owner) {
+      const owner = document.createElement("span");
+      owner.textContent = `de ${room.owner}`;
+      meta.appendChild(owner);
+    }
+    if (Number(room.occupancy) > 0) {
+      const occupancy = document.createElement("span");
+      occupancy.textContent = `${room.occupancy} na sala`;
+      meta.appendChild(occupancy);
+    }
+
+    const seen = document.createElement("div");
+    seen.className = "rooms-card-seen";
+    const seenLabel = document.createElement("span");
+    seenLabel.textContent = room.visits > 0 ? "Visto" : "Via IMVU";
+    const seenValue = document.createElement("strong");
+    seenValue.textContent = room.lastSeenAt ? roomsRelative(room.lastSeenAt) : "sem horário";
+    seenValue.title = room.lastSeenAt || "";
+    seen.append(seenLabel, seenValue);
+    if (room.visits > 0) {
+      const visits = document.createElement("span");
+      visits.textContent = `· ${room.visits} ${room.visits === 1 ? "registro" : "registros"}`;
+      seen.appendChild(visits);
+    }
+
+    const visitors = document.createElement("div");
+    visitors.className = "rooms-card-visitors";
+    const visitorsLabel = document.createElement("span");
+    visitorsLabel.className = "rooms-card-visitors-label";
+    visitorsLabel.textContent = "Junto";
+    visitors.appendChild(visitorsLabel);
+    const visitorList = Array.isArray(room.visitors) ? room.visitors.slice(0, 5) : [];
+    if (!visitorList.length) {
+      const none = document.createElement("span");
+      none.className = "rooms-visitor-chip";
+      none.textContent = "sem registro";
+      visitors.appendChild(none);
+    } else {
+      for (const person of visitorList) {
+        const chip = document.createElement("span");
+        chip.className = "rooms-visitor-chip";
+        chip.textContent = person.nick || `cid ${person.cid}`;
+        chip.title = person.nick || person.cid || "";
+        visitors.appendChild(chip);
+      }
+    }
+
+    const actions = document.createElement("div");
+    actions.className = "rooms-card-actions";
+    const threeAction = document.createElement("button");
+    threeAction.type = "button";
+    threeAction.className = "btn-ghost rooms-card-btn is-3d";
+    threeAction.textContent = "Ver em 3D";
+    threeAction.addEventListener("click", () => openRooms3d(room));
+    const open = document.createElement("a");
+    open.className = "btn-primary rooms-card-btn";
+    open.href =
+      room.webLink || `https://www.imvu.com/next/chat/room-${room.roomId}/`;
+    open.target = "_blank";
+    open.rel = "noopener noreferrer";
+    open.textContent = "Abrir no IMVU";
+    actions.append(threeAction, open);
+
+    body.append(name, meta, seen, visitors, actions);
+    card.append(media, body);
+    return card;
+  }
+
+  function roomsRenderGrid() {
+    if (!els.roomsGrid) return;
+    const list = roomsSorted();
+    els.roomsGrid.replaceChildren(...list.map((room) => roomsCard(room)));
+    if (els.roomsCount) {
+      els.roomsCount.textContent = `${list.length} ${
+        list.length === 1 ? "sala" : "salas"
+      }`;
+    }
+    els.roomsEmpty?.classList.toggle("hidden", list.length > 0);
+  }
+
+  function roomsRender(data) {
+    if (!data?.profile) return;
+    roomsState.data = data;
+    roomsState.query = data.profile.username || roomsState.query;
+    const stats = data.stats || {};
+    roomsRenderProfile(data.profile, stats, data.rooms || []);
+    if (els.roomsWindow && data.windowHours) {
+      els.roomsWindow.value = String(data.windowHours);
+    }
+    roomsRenderGrid();
+    els.roomsResult?.classList.remove("hidden");
+    els.roomsResult?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  async function roomsSearch(rawInput) {
+    const raw = String(rawInput || "")
+      .replace(/^@+/, "")
+      .trim()
+      .slice(0, 64);
+    if (!raw) {
+      roomsSetError("Digite um nick ou CID do IMVU.");
+      els.roomsInput?.focus();
+      return;
+    }
+    if (roomsState.busy) return;
+
+    const requestId = roomsState.requestId + 1;
+    roomsState.requestId = requestId;
+    const hours = Number(els.roomsWindow?.value) || roomsState.windowHours || 720;
+    roomsState.windowHours = hours;
+    safeStorage.set("rooms:nick", raw);
+    safeStorage.set("rooms:window", String(hours));
+    roomsSetBusy(true);
+    roomsSetError("");
+    els.roomsResult?.classList.add("hidden");
+
+    try {
+      const response = await fetch(
+        `${HTTP_BASE}/api/rooms/${encodeURIComponent(raw)}?hours=${encodeURIComponent(
+          hours
+        )}`,
+        { cache: "no-store" }
+      );
+      const data = await response.json().catch(() => ({}));
+      if (requestId !== roomsState.requestId) return;
+      if (!response.ok || !data.ok) {
+        if (response.status === 404) {
+          roomsSetError("Nick/CID não encontrado. Confira e tente de novo.");
+        } else if (response.status === 429) {
+          roomsSetError("Calma! Muitas buscas em pouco tempo. Aguarde um pouco.");
+        } else if (response.status === 503) {
+          roomsSetError("O radar está acordando ou o IMVU não respondeu. Tente de novo em instantes.");
+        } else {
+          roomsSetError(data.error || "Não consegui carregar o histórico agora.");
+        }
+        return;
+      }
+      roomsRender(data);
+    } catch {
+      roomsSetError("Não consegui falar com o servidor. Verifique sua conexão.");
+    } finally {
+      if (requestId === roomsState.requestId) roomsSetBusy(false);
+    }
+  }
+
+  function showRooms3dFallback(room, message) {
+    try {
+      window.Cinema3D?.stop();
+    } catch {
+      /* ignora */
+    }
+    els.rooms3dWrap?.classList.add("hidden");
+    els.rooms3dLoading?.classList.add("hidden");
+    if (els.rooms3dFallbackImage) {
+      const url = proxiedImage(room.image || "");
+      if (url) {
+        els.rooms3dFallbackImage.src = url;
+        els.rooms3dFallbackImage.alt = room.name || "";
+        els.rooms3dFallbackImage.style.display = "";
+      } else {
+        els.rooms3dFallbackImage.removeAttribute("src");
+        els.rooms3dFallbackImage.style.display = "none";
+      }
+    }
+    if (els.rooms3dFallbackLink) {
+      els.rooms3dFallbackLink.href =
+        room.webLink || `https://www.imvu.com/next/chat/room-${room.roomId}/`;
+    }
+    if (els.rooms3dMeta) {
+      els.rooms3dMeta.textContent = `#${room.roomId} · 3D indisponível${
+        message ? ` · ${message}` : ""
+      }`;
+    }
+    els.rooms3dFallback?.classList.remove("hidden");
+  }
+
+  async function loadRooms3d(room, requestId) {
+    try {
+      const response = await fetch(
+        `${HTTP_BASE}/api/sala-3d/${encodeURIComponent(room.roomId)}`,
+        { cache: "no-store" }
+      );
+      const data = await response.json().catch(() => ({}));
+      if (requestId !== rooms3dState.requestId) return;
+      if (!response.ok || !data.ok || !data.room) {
+        throw new Error(data.error || "Sala 3D indisponível.");
+      }
+      if (!window.THREE || !window.Cinema3D) {
+        throw new Error("Three.js não carregou.");
+      }
+      if (els.rooms3dMeta) {
+        const counts = data.room.counts || {};
+        els.rooms3dMeta.textContent = `#${room.roomId} · 3D · ${
+          counts.furniture || data.room.assets?.length || 0
+        } objetos · ${data.room.occupants?.length || 0} avatares`;
+      }
+      window.Cinema3D.start(els.rooms3dWrap, data.room, {
+        imageUrl: proxiedImage,
+        assetUrl: (url) =>
+          `${HTTP_BASE}/api/sala-3d/asset?url=${encodeURIComponent(url)}`,
+        onReady: () => {
+          if (requestId !== rooms3dState.requestId) return;
+          els.rooms3dLoading?.classList.add("hidden");
+        },
+        onError: (message) => {
+          if (requestId !== rooms3dState.requestId) return;
+          showRooms3dFallback(room, message || "Falha ao carregar o 3D.");
+        },
+      });
+    } catch (error) {
+      if (requestId !== rooms3dState.requestId) return;
+      showRooms3dFallback(room, error?.message || "Falha ao carregar o 3D.");
+    }
+  }
+
+  function openRooms3d(room) {
+    if (!room?.roomId) return;
+    rooms3dState.requestId += 1;
+    const requestId = rooms3dState.requestId;
+    rooms3dState.room = room;
+    try {
+      window.Cinema3D?.stop();
+    } catch {
+      /* ignora */
+    }
+    if (els.rooms3dTitle) els.rooms3dTitle.textContent = room.name || `Sala ${room.roomId}`;
+    if (els.rooms3dMeta) els.rooms3dMeta.textContent = `#${room.roomId} · carregando 3D...`;
+    if (els.rooms3dWebLink) {
+      els.rooms3dWebLink.href =
+        room.webLink || `https://www.imvu.com/next/chat/room-${room.roomId}/`;
+    }
+    els.rooms3dFallback?.classList.add("hidden");
+    els.rooms3dWrap?.classList.remove("hidden");
+    els.rooms3dLoading?.classList.remove("hidden");
+    if (els.rooms3dLoadingText) {
+      els.rooms3dLoadingText.textContent = "Carregando a sala em 3D...";
+    }
+    els.rooms3dOverlay?.classList.remove("hidden");
+    els.rooms3dModal?.classList.remove("hidden");
+    els.rooms3dOverlay?.setAttribute("aria-hidden", "false");
+    els.rooms3dModal?.setAttribute("aria-hidden", "false");
+    document.body.style.overflow = "hidden";
+    setTimeout(() => els.rooms3dClose?.focus?.(), 50);
+    loadRooms3d(room, requestId);
+  }
+
+  function closeRooms3d() {
+    rooms3dState.requestId += 1;
+    rooms3dState.room = null;
+    try {
+      window.Cinema3D?.stop();
+    } catch {
+      /* ignora */
+    }
+    els.rooms3dWrap?.classList.add("hidden");
+    els.rooms3dLoading?.classList.add("hidden");
+    els.rooms3dFallback?.classList.add("hidden");
+    els.rooms3dModal?.classList.add("hidden");
+    els.rooms3dOverlay?.classList.add("hidden");
+    els.rooms3dModal?.setAttribute("aria-hidden", "true");
+    els.rooms3dOverlay?.setAttribute("aria-hidden", "true");
+    document.body.style.overflow = "";
+  }
+
+  els.roomsForm?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    roomsSearch(els.roomsInput?.value);
+  });
+  els.roomsWindow?.addEventListener("change", () => {
+    roomsState.windowHours = Number(els.roomsWindow.value) || 720;
+    safeStorage.set("rooms:window", String(roomsState.windowHours));
+    if (roomsState.query) roomsSearch(roomsState.query);
+  });
+  els.roomsSort?.addEventListener("change", () => {
+    roomsState.sort = String(els.roomsSort.value || "recent");
+    roomsRenderGrid();
+  });
+  els.rooms3dClose?.addEventListener("click", closeRooms3d);
+  els.rooms3dOverlay?.addEventListener("click", closeRooms3d);
+  document.addEventListener("keydown", (event) => {
+    if (
+      event.key === "Escape" &&
+      els.rooms3dModal &&
+      !els.rooms3dModal.classList.contains("hidden")
+    ) {
+      closeRooms3d();
+    }
+  });
+  const savedRoomsNick = safeStorage.get("rooms:nick");
+  if (savedRoomsNick && els.roomsInput && !els.roomsInput.value) {
+    els.roomsInput.value = savedRoomsNick;
+  }
+  const savedRoomsWindow = Number(safeStorage.get("rooms:window"));
+  if ([168, 720, 2160].includes(savedRoomsWindow)) {
+    roomsState.windowHours = savedRoomsWindow;
+    if (els.roomsWindow) els.roomsWindow.value = String(savedRoomsWindow);
   }
 
   // Enter no input já usa o form. Botão "Parar" fica oculto até vigiar.

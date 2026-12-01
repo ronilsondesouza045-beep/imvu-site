@@ -37,6 +37,7 @@ let updateVisitStmt = null;
 let selectLatestStmt = null;
 let selectByCidStmt = null;
 let selectByNickStmt = null;
+let selectRoomVisitorsStmt = null;
 let countStmt = null;
 let pruneStmt = null;
 let lastPruneAt = 0;
@@ -60,6 +61,8 @@ try {
       ON historico_salas (cid, last_seen_at DESC);
     CREATE INDEX IF NOT EXISTS idx_historico_salas_nick
       ON historico_salas (nick COLLATE NOCASE, last_seen_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_historico_salas_room
+      ON historico_salas (room_id, last_seen_at DESC);
   `);
 
   insertVisitStmt = db.prepare(`
@@ -94,6 +97,15 @@ try {
     SELECT cid, nick, room_id, room_name, privacy, entered_at, last_seen_at
     FROM historico_salas
     WHERE nick = ? COLLATE NOCASE AND last_seen_at >= ?
+    ORDER BY last_seen_at DESC
+    LIMIT ?
+  `);
+  selectRoomVisitorsStmt = db.prepare(`
+    SELECT cid, nick, MAX(last_seen_at) AS last_seen_at
+    FROM historico_salas
+    WHERE room_id = ? AND cid <> ?
+      AND last_seen_at >= ? AND entered_at <= ?
+    GROUP BY cid
     ORDER BY last_seen_at DESC
     LIMIT ?
   `);
@@ -189,7 +201,10 @@ export function listVisits({
 } = {}) {
   if (!db) return [];
   const max = Math.max(1, Math.min(100, Number(limit) || 20));
-  const windowHours = Math.max(1, Math.min(240, Number(hours) || RETENTION_HOURS));
+  const windowHours = Math.max(
+    1,
+    Math.min(24 * 90, Number(hours) || RETENTION_HOURS)
+  );
   const cutoff = new Date(Date.now() - windowHours * 3_600_000).toISOString();
   try {
     if (/^\d+$/.test(String(cid || ""))) {
@@ -204,6 +219,44 @@ export function listVisits({
     );
   }
   return [];
+}
+
+/**
+ * Quem mais o radar viu na mesma sala durante a visita de um alvo.
+ * Usa a janela entered_at/last_seen_at da visita para nao misturar dias.
+ */
+export function listRoomVisitors({
+  roomId,
+  excludeCid = "",
+  start = "",
+  end = "",
+  limit = 8,
+} = {}) {
+  if (!db || !selectRoomVisitorsStmt) return [];
+  const rid = String(roomId || "");
+  if (!/^\d+-\d+$/.test(rid)) return [];
+  const from = new Date(start || 0);
+  const to = new Date(end || Date.now());
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) return [];
+  const max = Math.max(1, Math.min(20, Number(limit) || 8));
+  try {
+    return (
+      selectRoomVisitorsStmt.all(
+        rid,
+        String(excludeCid || ""),
+        from.toISOString(),
+        to.toISOString(),
+        max
+      ) || []
+    );
+  } catch (error) {
+    console.warn(
+      `[visit-history] falha ao listar visitantes de ${rid}: ${
+        error?.message || error
+      }`
+    );
+    return [];
+  }
 }
 
 /** Chamado pelo tracker quando um alvo muda de sala. */

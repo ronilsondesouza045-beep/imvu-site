@@ -4,6 +4,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
 import cors from "cors";
+import helmet from "helmet";
+import { rateLimit } from "express-rate-limit";
 import { WebSocket, WebSocketServer } from "ws";
 import { RadarTracker } from "./src/tracker.js";
 import { safeNick } from "./src/imvu.js";
@@ -15,6 +17,7 @@ import {
   recordTrack as recordVisitTrack,
   visitHistoryStats,
   listVisits,
+  listRoomVisitors,
 } from "./src/visitHistory.js";
 import { initTelegramBot } from "./src/telegramBot.js";
 import { CinemaService } from "./src/cinema.js";
@@ -151,6 +154,13 @@ if (crawler.enabled) crawler.start();
 const app = express();
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
+app.use(
+  helmet({
+    contentSecurityPolicy: false,
+    crossOriginEmbedderPolicy: false,
+    crossOriginResourcePolicy: { policy: "cross-origin" },
+  })
+);
 
 const allowedOrigins = String(process.env.CORS_ORIGIN || "*")
   .split(",")
@@ -194,6 +204,30 @@ app.get("/health", (_req, res) => {
     now: Date.now(),
   });
 });
+
+const apiRateLimiter = rateLimit({
+  windowMs: 60_000,
+  limit: 600,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    ok: false,
+    error: "Muitas requisicoes. Aguarde um instante.",
+  },
+});
+app.use("/api", apiRateLimiter);
+
+const roomsRateLimiter = rateLimit({
+  windowMs: 60_000,
+  limit: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    ok: false,
+    error: "Muitas buscas de salas. Aguarde um instante.",
+  },
+});
+app.use("/api/rooms", roomsRateLimiter);
 
 app.get("/api/status", (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
@@ -504,6 +538,245 @@ app.get("/api/radar/history/:nick", (req, res) => {
     };
   });
   res.json({ ok: true, nick, hours, entries });
+});
+
+// Raio-X de salas: perfil + salas que o radar viu a pessoa + quem estava junto.
+app.get("/api/rooms/:nick", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const raw = String(req.params.nick || "").trim();
+  const clean = /^\d+$/.test(raw) ? raw.slice(0, 20) : safeNick(raw);
+  if (!clean) {
+    res.status(400).json({ ok: false, error: "nick ou cid invalido" });
+    return;
+  }
+
+  const logged = await tracker.ensureLogin();
+  if (!logged) {
+    res.status(503).json({ ok: false, error: tracker.api.lastError || "login falhou" });
+    return;
+  }
+
+  let profile = null;
+  try {
+    profile = await tracker.api.profile(clean);
+  } catch (error) {
+    res.status(500).json({ ok: false, error: error?.message || String(error) });
+    return;
+  }
+  if (!profile || !/^\d+$/.test(String(profile.cid || ""))) {
+    res.status(404).json({ ok: false, error: "perfil nao encontrado" });
+    return;
+  }
+
+  const cid = String(profile.cid);
+  const hours = Math.min(Math.max(Number(req.query.hours) || 720, 1), 24 * 90);
+  const rows = listVisits({ cid, hours, limit: 100 });
+  const map = new Map();
+
+  for (const row of rows) {
+    const roomId = String(row.room_id || "");
+    if (!/^\d+-\d+$/.test(roomId)) continue;
+    const seen = Date.parse(row.last_seen_at) || 0;
+    const entered = Date.parse(row.entered_at) || seen;
+    const current = map.get(roomId);
+    if (!current) {
+      map.set(roomId, {
+        roomId,
+        name: String(row.room_name || ""),
+        privacy: String(row.privacy || ""),
+        firstSeenAt: row.entered_at || "",
+        lastSeenAt: row.last_seen_at || "",
+        windowStart: row.entered_at || "",
+        windowEnd: row.last_seen_at || "",
+        visits: 1,
+        source: "radar",
+      });
+      continue;
+    }
+    current.visits += 1;
+    if (seen > (Date.parse(current.lastSeenAt) || 0)) {
+      current.lastSeenAt = row.last_seen_at;
+      current.windowStart = row.entered_at || current.windowStart;
+      current.windowEnd = row.last_seen_at;
+    }
+    if (entered < (Date.parse(current.firstSeenAt) || Infinity)) {
+      current.firstSeenAt = row.entered_at;
+    }
+  }
+
+  const trackerCid = String(tracker.api?.cid || "");
+  const botCid = String(guardianBot.botCid?.() || "");
+  if (cid === trackerCid || cid === botCid) {
+    try {
+      const recent =
+        cid === trackerCid
+          ? await tracker.api.recentRooms(cid)
+          : await guardianBot.recentRooms?.();
+      for (const room of recent || []) {
+        const roomId = String(room.roomId || "");
+        if (!/^\d+-\d+$/.test(roomId) || map.has(roomId)) continue;
+        map.set(roomId, {
+          roomId,
+          name: String(room.name || ""),
+          privacy: String(room.privacy || ""),
+          firstSeenAt: "",
+          lastSeenAt: "",
+          windowStart: "",
+          windowEnd: "",
+          visits: 0,
+          source: "imvu",
+        });
+      }
+    } catch {
+      /* sem recent_rooms */
+    }
+  }
+
+  let currentRoomId = "";
+  try {
+    currentRoomId = await tracker.api.currentRoom(cid);
+  } catch {
+    currentRoomId = "";
+  }
+  if (!/^\d+-\d+$/.test(currentRoomId)) currentRoomId = "";
+
+  const nowIso = new Date().toISOString();
+  if (currentRoomId) {
+    const current = map.get(currentRoomId);
+    if (current) {
+      current.current = true;
+      if (!current.lastSeenAt) current.lastSeenAt = nowIso;
+    } else {
+      map.set(currentRoomId, {
+        roomId: currentRoomId,
+        name: "",
+        privacy: "",
+        firstSeenAt: nowIso,
+        lastSeenAt: nowIso,
+        windowStart: nowIso,
+        windowEnd: nowIso,
+        visits: 0,
+        source: "current",
+        current: true,
+      });
+    }
+  }
+
+  const normalizeImage = (value) => {
+    const text = String(value || "").trim();
+    if (!text) return "";
+    return text.startsWith("//") ? `https:${text}` : text;
+  };
+
+  const enrichRoom = async (room) => {
+    let meta = null;
+    try {
+      meta = await tracker.api.roomMeta(room.roomId);
+    } catch {
+      meta = null;
+    }
+    const data = meta && !meta.restricted ? meta : {};
+    const visitors =
+      room.windowStart && room.windowEnd
+        ? listRoomVisitors({
+            roomId: room.roomId,
+            excludeCid: cid,
+            start: room.windowStart,
+            end: room.windowEnd,
+            limit: 6,
+          })
+        : [];
+    return {
+      roomId: room.roomId,
+      name: room.name || data.name || `Sala ${room.roomId}`,
+      image: normalizeImage(
+        data.rendered_image || data.image_url || data.preview_image || ""
+      ),
+      privacy: room.privacy || String(data.privacy || ""),
+      owner: String(data.owner_avatarname || ""),
+      occupancy: Number(data.occupancy) || 0,
+      capacity: Number(data.capacity) || 0,
+      restricted: Boolean(meta?.restricted),
+      firstSeenAt: room.firstSeenAt || "",
+      lastSeenAt: room.lastSeenAt || "",
+      visits: room.visits,
+      current: Boolean(room.current || room.roomId === currentRoomId),
+      source: room.source,
+      webLink: `https://www.imvu.com/next/chat/room-${room.roomId}/`,
+      visitors: visitors.map((person) => ({
+        cid: String(person.cid || ""),
+        nick: String(person.nick || ""),
+        lastSeenAt: person.last_seen_at || "",
+      })),
+    };
+  };
+
+  const uniqueRooms = [...map.values()];
+  const enrichLimit = 30;
+  const work = uniqueRooms.slice(0, enrichLimit);
+  const enriched = new Array(work.length);
+  let index = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(4, work.length || 1) }, async () => {
+      while (true) {
+        const i = index++;
+        if (i >= work.length) return;
+        enriched[i] = await enrichRoom(work[i]);
+      }
+    })
+  );
+
+  const rest = uniqueRooms.slice(enrichLimit).map((room) => ({
+    roomId: room.roomId,
+    name: room.name || `Sala ${room.roomId}`,
+    image: "",
+    privacy: room.privacy || "",
+    owner: "",
+    occupancy: 0,
+    capacity: 0,
+    restricted: false,
+    firstSeenAt: room.firstSeenAt || "",
+    lastSeenAt: room.lastSeenAt || "",
+    visits: room.visits,
+    current: Boolean(room.current || room.roomId === currentRoomId),
+    source: room.source,
+    webLink: `https://www.imvu.com/next/chat/room-${room.roomId}/`,
+    visitors: [],
+  }));
+
+  const rooms = [...enriched, ...rest].sort((a, b) => {
+    const bySeen =
+      (Date.parse(b.lastSeenAt) || 0) - (Date.parse(a.lastSeenAt) || 0);
+    if (bySeen) return bySeen;
+    return (Number(b.visits) || 0) - (Number(a.visits) || 0);
+  });
+
+  const timestamps = rooms
+    .flatMap((room) => [room.firstSeenAt, room.lastSeenAt])
+    .filter(Boolean)
+    .map((value) => Date.parse(value))
+    .filter((value) => Number.isFinite(value));
+
+  res.json({
+    ok: true,
+    profile,
+    rooms,
+    stats: {
+      totalRooms: rooms.length,
+      totalVisits: rows.length,
+      firstSeenAt: timestamps.length
+        ? new Date(Math.min(...timestamps)).toISOString()
+        : "",
+      lastSeenAt: timestamps.length
+        ? new Date(Math.max(...timestamps)).toISOString()
+        : "",
+      currentRoomId,
+      windowHours: hours,
+    },
+    windowHours: hours,
+    generatedAt: nowIso,
+    note: "O radar mostra apenas as salas que conseguiu observar.",
+  });
 });
 
 app.get("/api/radar/locate/:nick", async (req, res) => {
@@ -876,6 +1149,11 @@ app.get("/api/sala-3d/:roomId", async (req, res) => {
   const roomId = String(req.params.roomId || "").trim();
   if (!/^\d+-\d+$/.test(roomId)) {
     res.status(400).json({ error: "ID de sala invalido. Use o formato 123456-1." });
+    return;
+  }
+  const ip = String(req.ip || req.socket.remoteAddress || "");
+  if (!allowBotAction(`room3d:${ip}`, 1_200)) {
+    res.status(429).json({ error: "Aguarde um instante para abrir outra sala em 3D." });
     return;
   }
   const logged = await tracker.ensureLogin();

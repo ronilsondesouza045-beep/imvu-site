@@ -13,9 +13,11 @@
     radarView: $("#radarView"),
     guardianView: $("#guardianView"),
     lookView: $("#lookView"),
+    roomsView: $("#roomsView"),
     tabRadar: $("#tabRadar"),
     tabGuardian: $("#tabGuardian"),
     tabLook: $("#tabLook"),
+    tabRooms: $("#tabRooms"),
     toolsGrid: $("#guardianToolsGrid"),
     form: $("#guardianForm"),
     roomInput: $("#guardianRoomInput"),
@@ -410,18 +412,23 @@
   function setView(view) {
     const isGuardian = view === "guardian";
     const isLook = view === "look";
+    const isRooms = view === "rooms";
     const isRadar = view === "radar";
     els.radarView?.classList.toggle("hidden", !isRadar);
     els.guardianView?.classList.toggle("hidden", !isGuardian);
     els.lookView?.classList.toggle("hidden", !isLook);
+    els.roomsView?.classList.toggle("hidden", !isRooms);
     els.tabRadar?.classList.toggle("is-active", isRadar);
     els.tabGuardian?.classList.toggle("is-active", isGuardian);
     els.tabLook?.classList.toggle("is-active", isLook);
+    els.tabRooms?.classList.toggle("is-active", isRooms);
     document.body.dataset.view = view;
     if (window.location.hash === "#ajuda") {
       history.replaceState(null, "", window.location.pathname + window.location.search);
     }
-    if (isGuardian) {
+    if (isRooms) {
+      document.title = "Raio-X de Salas - IMVU Radar";
+    } else if (isGuardian) {
       document.title = "Guardião de Sala — IMVU Radar";
       fetchStatus({ silent: true });
     } else if (isLook) {
@@ -434,6 +441,7 @@
   els.tabRadar?.addEventListener("click", () => setView("radar"));
   els.tabGuardian?.addEventListener("click", () => setView("guardian"));
   els.tabLook?.addEventListener("click", () => setView("look"));
+  els.tabRooms?.addEventListener("click", () => setView("rooms"));
   els.form?.addEventListener("submit", activateGuardian);
   els.disconnectBtn?.addEventListener("click", deactivateGuardian);
 
@@ -450,6 +458,8 @@
     setView("guardian");
   } else if (initialView === "look") {
     setView("look");
+  } else if (initialView === "rooms") {
+    setView("rooms");
   } else {
     setView("radar");
   }

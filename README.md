@@ -539,3 +539,20 @@ O backend carrega o estado e salva o registro `pending` **antes** de transferir;
 Para quem usar um Render Disk/disco persistente, basta apontar `CHRISTMAS_DB=/var/data/christmas.db`; o backend usa SQLite local.
 
 Envs opcionais: `CHRISTMAS_CREDITS` (padrão 200), `CHRISTMAS_DAILY_BUDGET` (0 = sem teto; o saldo do bot é o limite) e `IMVU_GATEWAY_URL`.
+
+---
+
+## Raio-X de Salas (histórico + 3D)
+
+A aba **Raio-X** recebe um nick ou CID, resolve o perfil público e cruza com o histórico do radar (`historico_salas`). O endpoint é `GET /api/rooms/:nick?hours=720`; para cada sala ele retorna nome, imagem, horários, contagem de registros, quem o radar viu junto e o link do IMVU.
+
+- A retenção é controlada por `VISIT_HISTORY_HOURS` (padrão `2160` = 90 dias). O filtro da tela usa 7, 30 ou 90 dias.
+- O visual 3D usa `/api/sala-3d/:roomId`, o proxy de assets e Three.js; o proxy só aceita hosts `*.imvu.com` com caminho `/asset/`.
+- O Render free pode recriar o SQLite em restart/deploy; o histórico de salas recomeça vazio. O controle de 24h do presente é separado e fica no GitHub. Para histórico permanente, use Render Disk/Postgres.
+
+## Termos, privacidade e segurança
+
+- O primeiro acesso abre um gate de **Termos de Uso e Privacidade** (versão `2026-12-01`). O aceite fica em `localStorage` (`radar:terms`); a página e os scripts do app/Three.js só carregam depois do aceite.
+- O rodapé tem **Termos e Privacidade** para reabrir o texto.
+- O site é declarado como terceiro, sem afiliação com a IMVU/Together Labs.
+- O backend usa Helmet, limite global de 600 req/min por IP, 30 buscas/min no Raio-X e 1,2 s entre aberturas de 3D. O proxy de imagens/assets valida host/protocolo/caminho. O token do estado do Natal fica como secret no Render; o repo é privado.
