@@ -256,6 +256,36 @@ test("claim simultaneo retorna busy", async (t) => {
   assert.equal((await first).ok, true);
 });
 
+test("aceita Guest_/display name mas envia para o username real", async (t) => {
+  const { db, gift, calls } = setup({
+    resolveNick: async () => ({
+      username: "Guest_tropinha1",
+      displayName: "tropinha",
+    }),
+  });
+  t.after(() => db.close());
+
+  const first = await gift.claim({
+    nick: "tropinha1",
+    ip: "1.1.1.1",
+    clientId: "client-aaaa",
+    fingerprint: "fp_11111111",
+  });
+  assert.equal(first.ok, true);
+  assert.equal(first.username, "Guest_tropinha1");
+  assert.equal(first.displayName, "tropinha");
+  assert.equal(calls.give[0].username, "Guest_tropinha1");
+
+  const second = await gift.claim({
+    nick: "tropinha",
+    ip: "2.2.2.2",
+    clientId: "client-bbbb",
+    fingerprint: "fp_22222222",
+  });
+  assert.equal(second.code, "already_claimed");
+  assert.equal(calls.give.length, 1);
+});
+
 test("resposta de erro do gateway nao vira sucesso", async (t) => {
   const { db, gift } = setup({
     giveCredits: async () => "Insufficient credits",

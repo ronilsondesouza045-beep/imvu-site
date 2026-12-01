@@ -3109,7 +3109,7 @@
 
       if (response.ok && data.ok) {
         const amount = Number(data.amount) || 200;
-        const username = String(data.username || nick);
+        const username = String(data.displayName || data.username || nick);
         setNatalSuccess(
           `Presente enviado! ${amount} créditos foram para ${username}.`,
           data.transactionId

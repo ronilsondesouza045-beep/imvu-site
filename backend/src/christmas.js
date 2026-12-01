@@ -357,7 +357,8 @@ export function createChristmasGift({
       }
 
       const username = clean(person?.username, MAX_NICK);
-      if (!username || keyOf(username, MAX_NICK) !== nickKey) {
+      const displayName = clean(person?.displayName, MAX_NICK);
+      if (!username) {
         return {
           ok: false,
           code: "not_found",
@@ -365,7 +366,23 @@ export function createChristmasGift({
         };
       }
 
+      // A busca do IMVU e fuzzy e o username pode vir como "Guest_nick".
+      // Aceita apenas quando o que foi digitado casa com o username, com o
+      // username sem "Guest_" ou com o display name retornado.
       const canonicalKey = keyOf(username, MAX_NICK);
+      const strippedKey = keyOf(username.replace(/^Guest_/i, ""), MAX_NICK);
+      const displayKey = displayName ? keyOf(displayName, MAX_NICK) : "";
+      const accepted = new Set(
+        [canonicalKey, strippedKey, displayKey].filter(Boolean)
+      );
+      if (!accepted.has(nickKey)) {
+        return {
+          ok: false,
+          code: "not_found",
+          error: "Nick nao encontrado no IMVU. Confira o nick e tente de novo.",
+        };
+      }
+
       if (canonicalKey !== nickKey) {
         const lateBlock = findBlock({
           nickKey: canonicalKey,
@@ -425,7 +442,7 @@ export function createChristmasGift({
       const createdAt = now();
       insertClaim.run({
         nick: cleanNick,
-        nickKey,
+        nickKey: canonicalKey,
         ip: clean(ip),
         ipKey,
         clientId: clean(clientId),
@@ -462,8 +479,11 @@ export function createChristmasGift({
           ok: true,
           amount: claimAmount,
           username,
+          displayName: displayName || username,
           transactionId,
-          message: `Presente enviado! ${claimAmount} creditos foram para ${username}.`,
+          message: `Presente enviado! ${claimAmount} creditos foram para ${
+            displayName || username
+          }.`,
         };
       } catch (error) {
         const preflight = isPreflight(error);
