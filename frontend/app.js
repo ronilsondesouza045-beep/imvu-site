@@ -40,128 +40,7 @@
     catalogNick: "",
     catalog: [],
     catalogWatching: new Set(),
-    lastVoiceKey: "",
   };
-
-  let alertAudioCtx = null;
-  let alertVoiceSource = null;
-  let pendingAlertVoice = null;
-
-  function ensureAlertAudio() {
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) return null;
-    if (!alertAudioCtx) alertAudioCtx = new Ctx();
-    if (alertAudioCtx.state === "suspended") {
-      alertAudioCtx.resume().catch(() => {});
-    }
-    return alertAudioCtx;
-  }
-
-  function alertVoiceKey(voice) {
-    return [
-      voice?.kind,
-      voice?.nick,
-      voice?.roomId,
-      voice?.roomName,
-      voice?.privacy,
-    ]
-      .map((value) => String(value || "").trim().toLowerCase())
-      .join("|");
-  }
-
-  async function playAlertVoice(voice) {
-    if (!voice?.nick || !voice?.roomName) return;
-    const key = alertVoiceKey(voice);
-    if (state.lastVoiceKey === key) return;
-    state.lastVoiceKey = key;
-
-    const params = new URLSearchParams({
-      nick: voice.nick,
-      room: voice.roomName,
-      privacy: voice.privacy || "",
-      occupants: Array.isArray(voice.occupants) ? voice.occupants.join(",") : "",
-      kind: voice.kind || "room",
-      total: Number.isFinite(Number(voice.total))
-        ? String(Math.max(0, Math.trunc(Number(voice.total))))
-        : "",
-    });
-
-    try {
-      const response = await fetch(
-        `${HTTP_BASE}/api/voice/alert?${params.toString()}`,
-        { cache: "no-store" }
-      );
-      if (!response.ok) {
-        if (state.lastVoiceKey === key) state.lastVoiceKey = "";
-        return;
-      }
-
-      const data = await response.arrayBuffer();
-      const ctx = ensureAlertAudio();
-      if (!ctx) return;
-      if (ctx.state === "suspended") await ctx.resume().catch(() => {});
-      if (ctx.state !== "running") {
-        pendingAlertVoice = voice;
-        toast("Toque na tela para ativar o áudio do alerta", { kind: "info" });
-        return;
-      }
-
-      const decoded = await ctx.decodeAudioData(data.slice(0));
-      const source = ctx.createBufferSource();
-      source.buffer = decoded;
-      source.connect(ctx.destination);
-      try {
-        alertVoiceSource?.stop();
-      } catch {
-        /* ignora */
-      }
-      alertVoiceSource = source;
-      source.onended = () => {
-        if (alertVoiceSource === source) alertVoiceSource = null;
-      };
-      source.start();
-    } catch {
-      if (state.lastVoiceKey === key) state.lastVoiceKey = "";
-    }
-  }
-
-  function isCurrentWatchVoice(voice) {
-    if (!state.watching) return false;
-    const target = String(voice?.nick || "").trim().toLowerCase();
-    if (!target) return true;
-    const names = [
-      state.currentNick,
-      state.target?.username,
-      state.target?.displayName,
-    ]
-      .map((value) => String(value || "").trim().toLowerCase())
-      .filter(Boolean);
-    return names.length > 0 && names.includes(target);
-  }
-
-  function maybePlayRoomVoice(message) {
-    if (!state.watching || !state.currentNick) return;
-    const voice =
-      message?.voice ||
-      {
-        nick:
-          message?.nick ||
-          message?.target?.displayName ||
-          message?.target?.username ||
-          state.currentNick,
-        kind: "room",
-        roomId: message?.room?.roomId || "",
-        roomName: message?.room?.name,
-        privacy: message?.room?.privacy || (message?.is_public ? "public" : ""),
-        occupants: (Array.isArray(message?.occupants) ? message.occupants : [])
-          .map((person) => person?.displayName || person?.username)
-          .filter(Boolean)
-          .slice(0, 3),
-        total: Number(message?.total) || undefined,
-      };
-    if (!isCurrentWatchVoice(voice)) return;
-    void playAlertVoice(voice);
-  }
 
   const alerts = {
     enabled: false,
@@ -1397,7 +1276,6 @@
             `${state.target?.displayName || state.target?.username || "Alvo"} • ${roomLabel}`
           );
         }
-        maybePlayRoomVoice(message);
         break;
       }
 
@@ -1425,7 +1303,6 @@
         state.room = null;
         state.rooms = [];
         state.occupants = [];
-        state.lastVoiceKey = "";
         for (const item of state.catalog) item.active = false;
         catalogSave();
         catalogRender();
@@ -1443,7 +1320,6 @@
         }
         state.room = state.rooms[0] || null;
         state.occupants = state.room?.occupants || [];
-        state.lastVoiceKey = "";
         for (const item of state.catalog) item.active = false;
         if (leftRoomId) {
           const left = state.catalog.find((item) => item.roomId === leftRoomId);
@@ -1468,7 +1344,6 @@
         });
         alertLogAdd(`Saiu de ${roomName}`);
         maybeLocalNotify("IMVU Radar", `${message.nick || "Alvo"} saiu de ${roomName}`);
-        maybePlayRoomVoice(message);
         break;
       }
 
@@ -3120,69 +2995,6 @@
 
   connect();
   initAlerts().catch(() => {});
-
-  document.addEventListener(
-    "pointerdown",
-    () => {
-      const ctx = ensureAlertAudio();
-      if (ctx && ctx.state === "suspended") ctx.resume().catch(() => {});
-      if (pendingAlertVoice) {
-        const voice = pendingAlertVoice;
-        pendingAlertVoice = null;
-        state.lastVoiceKey = "";
-        void playAlertVoice(voice);
-      }
-    },
-    { passive: true }
-  );
-
-  if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.addEventListener("message", (event) => {
-      const data = event.data || {};
-      if (data.type === "alert-voice" && data.voice) {
-        if (!isCurrentWatchVoice(data.voice)) return;
-        state.lastVoiceKey = "";
-        void playAlertVoice(data.voice);
-      }
-    });
-  }
-
-  try {
-    const voiceUrl = new URL(location.href);
-    const voiceNick = voiceUrl.searchParams.get("voice_nick");
-    if (voiceNick) {
-      const voice = {
-        nick: voiceNick,
-        kind: voiceUrl.searchParams.get("voice_kind") || "room",
-        roomName: voiceUrl.searchParams.get("voice_room") || "",
-        privacy: voiceUrl.searchParams.get("voice_privacy") || "",
-        total: Number(voiceUrl.searchParams.get("voice_total")) || undefined,
-        occupants: (voiceUrl.searchParams.get("voice_occupants") || "")
-          .split(",")
-          .map((name) => name.trim())
-          .filter(Boolean),
-      };
-      for (const key of [
-        "voice_nick",
-        "voice_room",
-        "voice_privacy",
-        "voice_kind",
-        "voice_total",
-        "voice_occupants",
-      ]) {
-        voiceUrl.searchParams.delete(key);
-      }
-      history.replaceState(
-        null,
-        "",
-        voiceUrl.pathname + voiceUrl.search + voiceUrl.hash
-      );
-      state.lastVoiceKey = "";
-      setTimeout(() => void playAlertVoice(voice), 800);
-    }
-  } catch {
-    /* ignora */
-  }
 
   setInterval(() => {
     if (state.connected) {

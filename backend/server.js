@@ -8,7 +8,6 @@ import { WebSocket, WebSocketServer } from "ws";
 import { RadarTracker } from "./src/tracker.js";
 import { safeNick } from "./src/imvu.js";
 import { pushAvailable, pushPublicKey } from "./src/push.js";
-import { generateAlertAudio, isVoiceConfigured } from "./src/voice.js";
 import { guardianBot } from "./src/guardianBot.js";
 import { initDetective } from "./src/detective.js";
 import { initGuardianCommands } from "./src/guardianCommands.js";
@@ -231,63 +230,6 @@ app.get("/api/look/:nick", async (req, res) => {
 
 app.get("/api/push/key", (_req, res) => {
   res.json({ enabled: pushAvailable(), key: pushPublicKey() });
-});
-
-app.get("/api/voice/alert", async (req, res) => {
-  res.setHeader("Cache-Control", "no-store");
-  if (!isVoiceConfigured()) {
-    res.status(503).json({ ok: false, error: "voz nao configurada" });
-    return;
-  }
-
-  const ip = String(req.ip || req.socket.remoteAddress || "unknown");
-  if (!allowBotAction(`voice:${ip}`, 2_000)) {
-    res.status(429).json({ ok: false, error: "aguarde um instante" });
-    return;
-  }
-
-  const nick = String(req.query.nick || "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 40);
-  const roomName = String(req.query.room || "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 60);
-  const privacy = String(req.query.privacy || "")
-    .trim()
-    .toLowerCase()
-    .slice(0, 20);
-  const kind = String(req.query.kind || "room")
-    .trim()
-    .toLowerCase()
-    .slice(0, 10);
-  const totalValue = Number(req.query.total);
-  const total = Number.isFinite(totalValue)
-    ? Math.max(0, Math.trunc(totalValue))
-    : undefined;
-  const occupants = String(req.query.occupants || "")
-    .split(",")
-    .map((name) => name.replace(/\s+/g, " ").trim().slice(0, 30))
-    .filter(Boolean)
-    .slice(0, 3);
-
-  try {
-    const { buffer } = await generateAlertAudio({
-      nick,
-      roomName,
-      privacy,
-      occupants,
-      total,
-      kind,
-    });
-    res.setHeader("Content-Type", "audio/mpeg");
-    res.setHeader("Cache-Control", "public, max-age=600");
-    res.send(buffer);
-  } catch (error) {
-    log.warn(`[voice] falha: ${error?.message || error}`);
-    res.status(502).json({ ok: false, error: "falha ao gerar audio" });
-  }
 });
 
 // ---------------- Guardião de Sala (bot de companhia) ----------------

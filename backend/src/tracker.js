@@ -583,41 +583,6 @@ export class RadarTracker {
     return [...track.occupants.values()];
   }
 
-  voicePayload(
-    track,
-    { kind = "room", room = track?.room, occupants = null } = {}
-  ) {
-    const targetRoom = room || track?.room;
-    if (!targetRoom) return null;
-    const people = (
-      Array.isArray(occupants) ? occupants : this.occupantList(track) || []
-    )
-      .filter((person) => String(person.cid) !== String(track.cid))
-      .map((person) => person.displayName || person.username || "")
-      .filter(Boolean)
-      .slice(0, 3);
-    const totalValue = Number(
-      targetRoom.total ?? targetRoom.occupancy ?? track.occupants?.size
-    );
-    const total =
-      Number.isFinite(totalValue) && totalValue > 0
-        ? Math.trunc(totalValue)
-        : people.length + 1;
-    return {
-      kind,
-      nick:
-        track.nick ||
-        track.profile?.username ||
-        track.profile?.displayName ||
-        "",
-      roomId: targetRoom.roomId || "",
-      roomName: targetRoom.name || targetRoom.roomId || "",
-      privacy: targetRoom.privacy || "",
-      occupants: people,
-      total,
-    };
-  }
-
   /** Payload de UMA sala ativa (card do frontend). */
   roomPayload(entry) {
     if (!entry?.room) return null;
@@ -698,7 +663,6 @@ export class RadarTracker {
       occupants: room?.occupants || this.occupantList(track),
       total: room?.total ?? track.occupants.size,
       detectedBy: track.detectedBy,
-      voice: this.voicePayload(track),
       at: now(),
     };
   }
@@ -2100,7 +2064,6 @@ export class RadarTracker {
         title: previousRoom?.roomId && previousRoom.roomId !== id ? "Entrou em outra sala" : "Está na sala",
         body: `${track.profile.displayName || track.nick} • ${roomLabel}${privacy === "private" ? " (privada)" : ""}`,
         tag: `room-${id}`,
-        voice: this.voicePayload(track),
       });
     }
 
@@ -2521,11 +2484,6 @@ export class RadarTracker {
       rooms: this.roomList(track),
       reason,
       message: "Saiu da sala",
-      voice: this.voicePayload(track, {
-        kind: "leave",
-        room: oldRoom,
-        occupants: [],
-      }),
       at: now(),
     });
     this.broadcast(track, this.roomMessage(track));
@@ -2537,11 +2495,6 @@ export class RadarTracker {
         title: "Saiu da sala",
         body: `${track.profile.displayName || track.nick} saiu de ${roomLabel}`,
         tag: `left-${id}`,
-        voice: this.voicePayload(track, {
-          kind: "leave",
-          room: oldRoom,
-          occupants: [],
-        }),
       });
     }
 
@@ -2878,7 +2831,6 @@ export class RadarTracker {
       tag: payload.tag || `imvu-radar-${alert.track.cid}`,
       url: this.alertUrl(alert.track),
       icon: `${SITE_URL}/icons/radar-icon-192.png`,
-      voice: payload.voice || null,
     };
     sendPush(alert.subscription, body).catch((error) => {
       if (error?.statusCode === 404 || error?.statusCode === 410) {
@@ -2972,7 +2924,6 @@ export class RadarTracker {
         title: "Sala atual",
         body: `${track.profile.displayName || track.nick} • ${track.room.name || track.room.roomId}${track.room.privacy === "private" ? " (privada)" : ""}`,
         tag: `room-${track.room.roomId}`,
-        voice: this.voicePayload(track),
       });
     } else {
       alert.welcomeTimer = setTimeout(() => {

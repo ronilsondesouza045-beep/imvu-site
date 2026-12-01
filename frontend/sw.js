@@ -1,6 +1,6 @@
 ﻿/* IMVU Radar - service worker: cache do app + Web Push */
 
-const CACHE_NAME = 'imvu-radar-v30';
+const CACHE_NAME = 'imvu-radar-v31';
 const urlsToCache = [
   '/imvu-site/',
   '/imvu-site/index.html',
@@ -74,36 +74,11 @@ const homeUrl = () => new URL("./", self.registration.scope).href;
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const voice = event.notification?.data?.voice || null;
-  let target = event.notification?.data?.url || homeUrl();
-  if (voice?.nick && voice?.roomName) {
-    const url = new URL(target, self.registration.scope);
-    url.searchParams.set("voice_nick", voice.nick || "");
-    url.searchParams.set("voice_room", voice.roomName || "");
-    url.searchParams.set("voice_privacy", voice.privacy || "");
-    url.searchParams.set("voice_kind", voice.kind || "room");
-    url.searchParams.set(
-      "voice_total",
-      Number.isFinite(Number(voice.total)) ? String(voice.total) : ""
-    );
-    url.searchParams.set(
-      "voice_occupants",
-      Array.isArray(voice.occupants) ? voice.occupants.join(",") : ""
-    );
-    target = url.href;
-  }
-
+  const target = event.notification?.data?.url || homeUrl();
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (clients) => {
       for (const client of clients) {
         if ("focus" in client) {
-          if (voice) {
-            try {
-              client.postMessage({ type: "alert-voice", voice });
-            } catch {
-              /* ignora */
-            }
-          }
           if (target && !String(client.url || "").includes("nick=") && "navigate" in client) {
             try {
               await client.navigate(target);
@@ -133,7 +108,7 @@ self.addEventListener("push", (event) => {
     icon: typeof payload.icon === "string" && /^https?:/i.test(payload.icon) ? payload.icon : iconUrl(),
     badge: iconUrl(),
     tag: payload.tag || "imvu-radar",
-    data: { url: payload.url || homeUrl(), voice: payload.voice || null },
+    data: { url: payload.url || homeUrl() },
   };
   event.waitUntil(self.registration.showNotification(title, options));
 });
