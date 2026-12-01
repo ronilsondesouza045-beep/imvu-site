@@ -313,6 +313,7 @@ A aba **🛡️ Ferramentas para Sala** substituiu o antigo módulo de música. 
 - **Memória curta:** guarda as últimas **5 interações** por usuário (10 mensagens) para manter o contexto. A memória é em RAM; zera quando o backend reinicia.
 - **Nome de quem fala:** o bot recebe o display name do autor e trata a pessoa pelo nome; se ela disser “me chama de X”, guarda o apelido na memória da conversa.
 - **Links corretos:** perguntas sobre o dono ou alguém da sala usam o perfil real do contexto (username), não um nick aleatório da frase.
+- **Boas-vindas e saída:** ao entrar/sair, o bot usa o nome e o gênero do perfil (quando o IMVU expõe) para escolher uma piada curta. Se o gênero não estiver disponível, usa uma mensagem neutra. As frases ficam em `backend/src/roomJokes.js`.
 - **Busca web (Tavily):** quando o usuário pede algo atual (notícias, preços, promoções do IMVU, "pesquise"), o backend consulta a Tavily e injeta os **3 principais resultados** no contexto do modelo, que formula a resposta. Não há function calling: a busca é feita antes da chamada da IA.
 - **Anti-flood:** no máximo uma resposta a cada **5 s por pessoa** (`GUARDIAN_COOLDOWN_MS`), uma fila global com intervalo mínimo de **1500 ms** entre mensagens (`BOT_SEND_INTERVAL_MS`) e um intervalo global de **4,5 s** entre chamadas à NVIDIA NIM (`NVIDIA_MIN_INTERVAL_MS`) para não estourar a cota.
 - Mantém a presença com o keepalive de 45 s do IMQ e **reentra automaticamente** se cair (com backoff), enquanto a assinatura da sala estiver ativa.

@@ -10,6 +10,7 @@ import {
   isTavilyConfigured,
   aiModelName,
 } from "./aiEngine.js";
+import { pickWelcomeJoke, pickFarewellJoke } from "./roomJokes.js";
 import {
   ensureSubscription,
   getSubscription,
@@ -47,7 +48,8 @@ const MIN_SEND_INTERVAL_MS = Math.max(
   Number(process.env.BOT_SEND_INTERVAL_MS) || 1_500
 );
 const MAX_CHAT_TEXT = 400;
-const WELCOME_COOLDOWN_MS = 10 * 60_000;
+const WELCOME_COOLDOWN_MS = 60_000;
+const FAREWELL_COOLDOWN_MS = 60_000;
 const SUBSCRIPTION_CHECK_MS = 60_000;
 const REJOIN_BASE_DELAY_MS = 15_000;
 const REJOIN_MAX_DELAY_MS = 5 * 60_000;
@@ -253,6 +255,7 @@ class GuardianBot {
       lastWelcomeAt: 0,
       lastReplyAt: 0,
       welcomed: new Map(),
+      farewelled: new Map(),
       events: [],
       subscription: null,
       lastError: "",
@@ -535,6 +538,7 @@ class GuardianBot {
         next.lastWelcomeAt = 0;
         next.lastReplyAt = 0;
         next.welcomed.clear();
+        next.farewelled.clear();
       }
 
       next.roomName = botRoom.name || id;
@@ -850,6 +854,31 @@ class GuardianBot {
       .catch(() => `user-${participant?.userId || ""}`);
   }
 
+  async resolveParticipantInfo(participant) {
+    const cached = participant?.user;
+    const directName = clean(cached?.displayName || cached?.username);
+    const directGender = clean(cached?.gender);
+    if (directName && directGender) {
+      return { name: directName, gender: directGender };
+    }
+
+    if (typeof participant?.fetchUser === "function") {
+      const user = await participant.fetchUser().catch(() => null);
+      return {
+        name:
+          clean(user?.displayName || user?.username) ||
+          directName ||
+          `user-${participant?.userId || ""}`,
+        gender: clean(user?.gender) || directGender,
+      };
+    }
+
+    return {
+      name: directName || `user-${participant?.userId || ""}`,
+      gender: directGender,
+    };
+  }
+
   onJoin(roomId, participant) {
     const state = this.rooms.get(roomId);
     if (!state?.armed) return;
@@ -869,24 +898,23 @@ class GuardianBot {
       if (oldest) state.welcomed.delete(oldest);
     }
 
-    this.resolveParticipantName(participant)
-      .then((rawName) => {
+    this.resolveParticipantInfo(participant)
+      .then((info) => {
         const current = this.rooms.get(roomId);
         if (!current?.armed) return;
-        const name = clean(rawName).slice(0, 40) || `user-${userId}`;
+        const name = clean(info?.name).slice(0, 40) || `user-${userId}`;
+        const gender = clean(info?.gender);
         if (current.context) {
           current.context.occupants.set(userId, name);
+          if (gender) current.context.genders.set(userId, gender);
+          else current.context.genders.delete(userId);
           current.context.count = current.context.occupants.size;
           current.context.updatedAt = Date.now();
         }
         current.welcomeCount += 1;
         current.lastWelcomeAt = Date.now();
         this.pushEvent(roomId, "welcome", `👋 ${name} entrou na sala`);
-        const mention = this.mentionName();
-        return this.sendToRoom(
-          roomId,
-          `👋 Bem-vindo(a), ${name}! Se quiser conversar, me chame por ${mention} ou Guardião e diga o assunto.`
-        );
+        return this.sendToRoom(roomId, pickWelcomeJoke(name, gender));
       })
       .catch(() => {});
   }
@@ -894,14 +922,40 @@ class GuardianBot {
   onParticipantLeave(roomId, event) {
     const userId = String(event?.userId || "");
     if (!userId || userId === this.botCid()) return;
+    const state = this.rooms.get(roomId);
     const participant =
       event?.participant ||
       this.bot?.rooms.get(roomId)?.participant?.(userId);
+    const cachedName =
+      clean(state?.context?.occupants?.get(userId)) ||
+      clean(participant?.user?.displayName || participant?.user?.username) ||
+      `user-${userId}`;
+    const cachedGender =
+      clean(state?.context?.genders?.get(userId)) ||
+      clean(participant?.user?.gender);
+
     this.refreshRoomContext(roomId, { leave: participant || { userId } });
     this.emitParticipantEvent(
       roomId,
       "leave",
       participant || { userId }
+    );
+
+    if (!state?.armed) return;
+    if (!state.farewelled) state.farewelled = new Map();
+    const now = Date.now();
+    const last = state.farewelled.get(userId) || 0;
+    if (now - last < FAREWELL_COOLDOWN_MS) return;
+    state.farewelled.set(userId, now);
+    if (state.farewelled.size > 500) {
+      const oldest = state.farewelled.keys().next().value;
+      if (oldest) state.farewelled.delete(oldest);
+    }
+
+    const name = clean(cachedName).slice(0, 40) || `user-${userId}`;
+    this.pushEvent(roomId, "farewell", `👋 ${name} saiu da sala`);
+    void this.sendToRoom(roomId, pickFarewellJoke(name, cachedGender)).catch(
+      () => {}
     );
   }
 
@@ -923,7 +977,15 @@ class GuardianBot {
       : cid
         ? `https://www.imvu.com/next/u/${encodeURIComponent(cid)}/`
         : "";
-    return { cid, username, displayName, avatar, portrait, profileUrl };
+    return {
+      cid,
+      username,
+      displayName,
+      gender: String(user?.gender || ""),
+      avatar,
+      portrait,
+      profileUrl,
+    };
   }
 
   emitParticipantEvent(roomId, type, participant, extra = {}) {
@@ -1121,12 +1183,14 @@ class GuardianBot {
         owner: "",
         privacy: "",
         occupants: new Map(),
+        genders: new Map(),
         count: 0,
         updatedAt: 0,
       };
     }
 
     const context = state.context;
+    if (!context.genders) context.genders = new Map();
     const botRoom = this.bot?.rooms.get(id);
     if (botRoom && !botRoom.session.closed) {
       const room = botRoom.room || {};
@@ -1148,20 +1212,28 @@ class GuardianBot {
           const name =
             clean(user?.displayName || user?.username) || `user-${cid}`;
           context.occupants.set(cid, name);
+          const gender = clean(user?.gender);
+          if (gender) context.genders.set(cid, gender);
+          else context.genders.delete(cid);
         } else {
           context.occupants.delete(cid);
+          context.genders.delete(cid);
         }
       }
     } else {
       const occupants = new Map();
+      const genders = new Map();
       for (const person of this.getRoomParticipants(id)) {
         const cid = String(person?.cid || "");
         if (!cid || cid === this.botCid()) continue;
         const name =
           clean(person.displayName || person.username) || `user-${cid}`;
         occupants.set(cid, name);
+        const gender = clean(person.gender);
+        if (gender) genders.set(cid, gender);
       }
       context.occupants = occupants;
+      context.genders = genders;
     }
 
     context.count = context.occupants.size;
