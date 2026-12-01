@@ -258,6 +258,14 @@ app.get("/api/voice/alert", async (req, res) => {
     .trim()
     .toLowerCase()
     .slice(0, 20);
+  const kind = String(req.query.kind || "room")
+    .trim()
+    .toLowerCase()
+    .slice(0, 10);
+  const totalValue = Number(req.query.total);
+  const total = Number.isFinite(totalValue)
+    ? Math.max(0, Math.trunc(totalValue))
+    : undefined;
   const occupants = String(req.query.occupants || "")
     .split(",")
     .map((name) => name.replace(/\s+/g, " ").trim().slice(0, 30))
@@ -270,6 +278,8 @@ app.get("/api/voice/alert", async (req, res) => {
       roomName,
       privacy,
       occupants,
+      total,
+      kind,
     });
     res.setHeader("Content-Type", "audio/mpeg");
     res.setHeader("Cache-Control", "public, max-age=600");

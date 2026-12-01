@@ -44,6 +44,7 @@
   };
 
   let alertAudioCtx = null;
+  let alertVoiceSource = null;
   let pendingAlertVoice = null;
 
   function ensureAlertAudio() {
@@ -57,7 +58,13 @@
   }
 
   function alertVoiceKey(voice) {
-    return [voice?.nick, voice?.roomId, voice?.roomName, voice?.privacy]
+    return [
+      voice?.kind,
+      voice?.nick,
+      voice?.roomId,
+      voice?.roomName,
+      voice?.privacy,
+    ]
       .map((value) => String(value || "").trim().toLowerCase())
       .join("|");
   }
@@ -73,6 +80,10 @@
       room: voice.roomName,
       privacy: voice.privacy || "",
       occupants: Array.isArray(voice.occupants) ? voice.occupants.join(",") : "",
+      kind: voice.kind || "room",
+      total: Number.isFinite(Number(voice.total))
+        ? String(Math.max(0, Math.trunc(Number(voice.total))))
+        : "",
     });
 
     try {
@@ -99,6 +110,15 @@
       const source = ctx.createBufferSource();
       source.buffer = decoded;
       source.connect(ctx.destination);
+      try {
+        alertVoiceSource?.stop();
+      } catch {
+        /* ignora */
+      }
+      alertVoiceSource = source;
+      source.onended = () => {
+        if (alertVoiceSource === source) alertVoiceSource = null;
+      };
       source.start();
     } catch {
       if (state.lastVoiceKey === key) state.lastVoiceKey = "";
@@ -115,6 +135,7 @@
           message?.target?.displayName ||
           message?.target?.username ||
           state.currentNick,
+        kind: "room",
         roomId: message?.room?.roomId || "",
         roomName: message?.room?.name,
         privacy: message?.room?.privacy || (message?.is_public ? "public" : ""),
@@ -122,6 +143,7 @@
           .map((person) => person?.displayName || person?.username)
           .filter(Boolean)
           .slice(0, 3),
+        total: Number(message?.total) || undefined,
       };
     void playAlertVoice(voice);
   }
@@ -1431,6 +1453,7 @@
         });
         alertLogAdd(`Saiu de ${roomName}`);
         maybeLocalNotify("IMVU Radar", `${message.nick || "Alvo"} saiu de ${roomName}`);
+        maybePlayRoomVoice(message);
         break;
       }
 
@@ -3114,8 +3137,10 @@
     if (voiceNick) {
       const voice = {
         nick: voiceNick,
+        kind: voiceUrl.searchParams.get("voice_kind") || "room",
         roomName: voiceUrl.searchParams.get("voice_room") || "",
         privacy: voiceUrl.searchParams.get("voice_privacy") || "",
+        total: Number(voiceUrl.searchParams.get("voice_total")) || undefined,
         occupants: (voiceUrl.searchParams.get("voice_occupants") || "")
           .split(",")
           .map((name) => name.trim())
@@ -3125,6 +3150,8 @@
         "voice_nick",
         "voice_room",
         "voice_privacy",
+        "voice_kind",
+        "voice_total",
         "voice_occupants",
       ]) {
         voiceUrl.searchParams.delete(key);

@@ -161,7 +161,8 @@ TAVILY_API_KEY=sua_chave_tavily
 | `TAVILY_API_KEY` | chave gratuita da Tavily (https://tavily.com) usada nas buscas de contexto |
 | `FISH_AUDIO_API_KEY` | chave da Fish Audio (https://fish.audio/pt/app/developers/) para o áudio dos alertas |
 | `FISH_AUDIO_MODEL` | modelo Fish Audio (padrão `s2.1-pro-free`; use `s2.1-pro` em produção) |
-| `FISH_AUDIO_REFERENCE_ID` | opcional: id de uma voz da biblioteca Fish Audio |
+| `FISH_AUDIO_REFERENCE_ID` | opcional: id de uma voz fixa da biblioteca Fish Audio |
+| `FISH_AUDIO_REFERENCE_IDS` | opcional: lista de vozes separadas por vírgula; se vazio, usa as vozes pt-BR padrão (Bob Esponja, locutores e vozes brasileiras) |
 | `FISH_AUDIO_TIMEOUT_MS` | tempo máximo da geração de áudio (padrão 20000 ms) |
 | `CORS_ORIGIN` | `*` ou lista de origens separadas por vírgula |
 | `MAX_WATCHERS` | limite de navegadores vigiando ao mesmo tempo |
@@ -342,7 +343,7 @@ O `!localizar` consulta o índice de salas públicas a cada 20 s e faz uma checa
 
 **Busca na internet (Tavily):** crie uma conta gratuita em https://tavily.com, copie a API key em **Dashboard → API Keys** e defina `TAVILY_API_KEY` no `backend/.env` e nas variáveis de ambiente do Render (serviço `imvu-site-backend`). Sem a chave, o bot conversa normalmente mas avisa que não conseguiu pesquisar. O free tier da Tavily inclui 1.000 buscas/mês; o engine faz cache de 5 min por query.
 
-**Áudio dos alertas (Fish Audio):** crie uma API key em https://fish.audio/pt/app/developers/ e defina `FISH_AUDIO_API_KEY` no `backend/.env` e no Render. O modelo padrão é `s2.1-pro-free`; para produção, use `FISH_AUDIO_MODEL=s2.1-pro`. O backend gera um MP3 curto para cada alerta de sala (privada ou pública) e o site toca quando está aberto. Sem a chave, o site continua normal e apenas não toca o áudio. Em celular, navegadores bloqueiam áudio em segundo plano; a notificação push continua com texto e o áudio toca quando o site é aberto/tocado.
+**Áudio dos alertas (Fish Audio):** crie uma API key em https://fish.audio/pt/app/developers/ e defina `FISH_AUDIO_API_KEY` no `backend/.env` e no Render. O modelo padrão é `s2.1-pro-free`; para produção, use `FISH_AUDIO_MODEL=s2.1-pro`. O backend gera um MP3 curto para cada alerta de sala (privada ou pública) e o site toca quando está aberto. As vozes padrão são brasileiras/personagens (incluindo Bob Esponja PT-BR) e as frases variam a cada alerta; para trocar, use `FISH_AUDIO_REFERENCE_IDS` com os IDs da Fish Audio. O texto é higienizado para não mandar `?`/`!` para o TTS e inclui o nick vigiado, a sala, o total de pessoas e os acompanhantes. Também há áudio quando o alvo sai da sala. Sem a chave, o site continua normal e apenas não toca o áudio. Em celular, navegadores bloqueiam áudio em segundo plano; a notificação push continua com texto e o áudio toca quando o site é aberto/tocado.
 
 **Conta:** recomendado usar uma conta separada do rastreador. Para reutilizar a conta do rastreador, defina `BOT_ALLOW_SAME_ACCOUNT=1` e use as mesmas `BOT_USERNAME`/`BOT_PASSWORD`. **Com a mesma conta, o bot não consegue dar boas-vindas a você**: ele ignora o próprio join e as mensagens aparecem no seu avatar. Para ver o welcome automático, use uma conta IMVU separada para o bot (`BOT_USERNAME`/`BOT_PASSWORD`) e mantenha a sua em `IMVU_USER`/`IMVU_PASS`. A conta do bot precisa ser registrada/antiga: contas Guest novas podem ser recusadas no join com `CHAT_PARTICIPANT-011`.
 

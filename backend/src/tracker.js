@@ -583,24 +583,38 @@ export class RadarTracker {
     return [...track.occupants.values()];
   }
 
-  voicePayload(track) {
-    const room = track?.room;
-    if (!room) return null;
-    const occupants = (this.occupantList(track) || [])
+  voicePayload(
+    track,
+    { kind = "room", room = track?.room, occupants = null } = {}
+  ) {
+    const targetRoom = room || track?.room;
+    if (!targetRoom) return null;
+    const people = (
+      Array.isArray(occupants) ? occupants : this.occupantList(track) || []
+    )
       .filter((person) => String(person.cid) !== String(track.cid))
       .map((person) => person.displayName || person.username || "")
       .filter(Boolean)
       .slice(0, 3);
+    const totalValue = Number(
+      targetRoom.total ?? targetRoom.occupancy ?? track.occupants?.size
+    );
+    const total =
+      Number.isFinite(totalValue) && totalValue > 0
+        ? Math.trunc(totalValue)
+        : people.length + 1;
     return {
+      kind,
       nick:
-        track.profile?.displayName ||
-        track.profile?.username ||
         track.nick ||
+        track.profile?.username ||
+        track.profile?.displayName ||
         "",
-      roomId: room.roomId || "",
-      roomName: room.name || room.roomId || "",
-      privacy: room.privacy || "",
-      occupants,
+      roomId: targetRoom.roomId || "",
+      roomName: targetRoom.name || targetRoom.roomId || "",
+      privacy: targetRoom.privacy || "",
+      occupants: people,
+      total,
     };
   }
 
@@ -2507,6 +2521,11 @@ export class RadarTracker {
       rooms: this.roomList(track),
       reason,
       message: "Saiu da sala",
+      voice: this.voicePayload(track, {
+        kind: "leave",
+        room: oldRoom,
+        occupants: [],
+      }),
       at: now(),
     });
     this.broadcast(track, this.roomMessage(track));
@@ -2518,6 +2537,11 @@ export class RadarTracker {
         title: "Saiu da sala",
         body: `${track.profile.displayName || track.nick} saiu de ${roomLabel}`,
         tag: `left-${id}`,
+        voice: this.voicePayload(track, {
+          kind: "leave",
+          room: oldRoom,
+          occupants: [],
+        }),
       });
     }
 

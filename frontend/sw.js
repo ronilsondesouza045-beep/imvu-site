@@ -81,6 +81,11 @@ self.addEventListener("notificationclick", (event) => {
     url.searchParams.set("voice_nick", voice.nick || "");
     url.searchParams.set("voice_room", voice.roomName || "");
     url.searchParams.set("voice_privacy", voice.privacy || "");
+    url.searchParams.set("voice_kind", voice.kind || "room");
+    url.searchParams.set(
+      "voice_total",
+      Number.isFinite(Number(voice.total)) ? String(voice.total) : ""
+    );
     url.searchParams.set(
       "voice_occupants",
       Array.isArray(voice.occupants) ? voice.occupants.join(",") : ""
