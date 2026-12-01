@@ -187,7 +187,7 @@ const locateJobs = new Map();
 
 const PRIVATE_MSG_COOLDOWN_MS = Math.max(
   5_000,
-  Number(process.env.GUARDIAN_MSG_COOLDOWN_MS) || 30_000
+  Number(process.env.GUARDIAN_MSG_COOLDOWN_MS) || 10_000
 );
 const PRIVATE_MSG_MAX_CHARS = 300;
 const privateMsgCooldowns = new Map();
@@ -205,31 +205,6 @@ function nomesDoAutor(author, participant) {
   ]
     .map(clean)
     .filter(Boolean);
-}
-
-function nomesPermitidosMensagem() {
-  const permitidos = new Set();
-  const raw = String(process.env.GUARDIAN_MSG_ALLOW || "");
-  for (const item of raw.split(",")) {
-    const nome = clean(item);
-    if (nome) permitidos.add(normalizar(nome));
-  }
-  const imvuUser = clean(process.env.IMVU_USER);
-  if (imvuUser) permitidos.add(normalizar(imvuUser));
-  return permitidos;
-}
-
-function podeUsarMensagens({ roomId, author, participant } = {}) {
-  if (String(process.env.GUARDIAN_MSG_ALLOW_ALL || "") === "1") return true;
-  const nomes = nomesDoAutor(author, participant).map(normalizar);
-  if (!nomes.length) return false;
-
-  const permitidos = nomesPermitidosMensagem();
-  const room = guardianBot?.roomContext?.(roomId);
-  const owner = normalizar(room?.owner || "");
-  if (owner) permitidos.add(owner);
-
-  return nomes.some((nome) => permitidos.has(nome));
 }
 
 function consumirCooldownMensagem(roomId, cid) {
@@ -1159,10 +1134,6 @@ async function cmdChamar(roomId, args, context = {}) {
   const nick = safeNick(String(args || "").split(/\s+/)[0]);
   if (!nick) return "⚠️ Uso: !chamar [nick]";
 
-  if (!podeUsarMensagens({ roomId, ...context })) {
-    return "⚠️ Você não tem permissão para usar esse comando.";
-  }
-
   const profile = await resolveProfile(nick, { catvuFallback: true }).catch(
     () => null
   );
@@ -1209,10 +1180,6 @@ async function cmdMsg(roomId, args, context = {}) {
     .trim()
     .slice(0, PRIVATE_MSG_MAX_CHARS);
   if (!nick || !texto) return "⚠️ Uso: !msg [nick] [mensagem]";
-
-  if (!podeUsarMensagens({ roomId, ...context })) {
-    return "⚠️ Você não tem permissão para usar esse comando.";
-  }
 
   const profile = await resolveProfile(nick, { catvuFallback: true }).catch(
     () => null
@@ -1443,6 +1410,5 @@ export {
   descreverSala,
   roomLink,
   iniciarBuscaLocalizacao,
-  podeUsarMensagens,
   stats,
 };
