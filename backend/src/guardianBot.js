@@ -1298,48 +1298,6 @@ class GuardianBot {
     return this.sendToRoom(roomId, text);
   }
 
-  hasParticipant(roomId, cid) {
-    const id = String(roomId || "");
-    const target = String(cid || "");
-    if (!id || !/^\d+$/.test(target)) return false;
-    const botRoom = this.bot?.rooms.get(id);
-    return Boolean(
-      botRoom &&
-        !botRoom.session.closed &&
-        typeof botRoom.participant === "function" &&
-        botRoom.participant(target)
-    );
-  }
-
-  async whisperParticipant(roomId, cid, text) {
-    const id = String(roomId || "");
-    const target = String(cid || "");
-    const message = clean(text);
-    if (!id || !/^\d+$/.test(target) || !message) return false;
-    const botRoom = this.bot?.rooms.get(id);
-    if (!botRoom || botRoom.session.closed || typeof botRoom.whisper !== "function") {
-      return false;
-    }
-    await botRoom.whisper(target, message);
-    return true;
-  }
-
-  async sendPrivateMessage(cid, text) {
-    const target = String(cid || "");
-    const message = clean(text);
-    if (!/^\d+$/.test(target) || !message) return false;
-    if (!this.client?.account?.conversations?.send) {
-      throw new Error("Cliente de IM indisponivel.");
-    }
-    const task = () => this.client.account.conversations.send(target, message);
-    if (typeof this.bot?._send === "function") {
-      await this.bot._send(task);
-    } else {
-      await task();
-    }
-    return true;
-  }
-
   pushEvent(roomId, type, text) {
     const state = this.rooms.get(String(roomId || ""));
     if (!state) return;

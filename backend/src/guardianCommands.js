@@ -185,53 +185,8 @@ const LOCATE_REWATCH_MS = Math.max(
 const MAX_LOCATE_JOBS_PER_ROOM = 5;
 const locateJobs = new Map();
 
-const PRIVATE_MSG_COOLDOWN_MS = Math.max(
-  5_000,
-  Number(process.env.GUARDIAN_MSG_COOLDOWN_MS) || 10_000
-);
-const PRIVATE_MSG_MAX_CHARS = 300;
-const privateMsgCooldowns = new Map();
-
 function commandDonoId(roomId) {
   return `sala-${String(roomId || "")}`;
-}
-
-function nomesDoAutor(author, participant) {
-  return [
-    author?.username,
-    author?.displayName,
-    participant?.user?.username,
-    participant?.user?.displayName,
-  ]
-    .map(clean)
-    .filter(Boolean);
-}
-
-function consumirCooldownMensagem(roomId, cid) {
-  const key = `${roomId}:${cid}`;
-  const now = Date.now();
-  const last = privateMsgCooldowns.get(key) || 0;
-  const wait = PRIVATE_MSG_COOLDOWN_MS - (now - last);
-  if (wait > 0) return Math.ceil(wait / 1000);
-
-  privateMsgCooldowns.set(key, now);
-  if (privateMsgCooldowns.size > 500) {
-    const oldest = privateMsgCooldowns.keys().next().value;
-    if (oldest) privateMsgCooldowns.delete(oldest);
-  }
-  return 0;
-}
-
-async function enviarMensagemPrivada({ roomId, cid, texto }) {
-  if (guardianBot?.hasParticipant?.(roomId, cid)) {
-    try {
-      const ok = await guardianBot.whisperParticipant(roomId, cid, texto);
-      if (ok !== false) return;
-    } catch {
-      /* cai para o IM */
-    }
-  }
-  await guardianBot.sendPrivateMessage(cid, texto);
 }
 
 function nomePessoa(person) {
@@ -1121,94 +1076,6 @@ async function cmdHistorico(roomId, args) {
   return formatarHistorico(alvoNick, entries);
 }
 
-function mensagemDeErroEnvio(error) {
-  const message = String(error?.message || error);
-  const code = String(error?.code || "");
-  if (code === "RATE-001" || /RATE-001|verified email|email/i.test(message)) {
-    return "⚠️ O IMVU bloqueou o IM. A conta do bot precisa ter e-mail verificado para falar com quem não é amigo.";
-  }
-  return `⚠️ Não consegui enviar: ${message.slice(0, 120)}`;
-}
-
-async function cmdChamar(roomId, args, context = {}) {
-  const nick = safeNick(String(args || "").split(/\s+/)[0]);
-  if (!nick) return "⚠️ Uso: !chamar [nick]";
-
-  const profile = await resolveProfile(nick, { catvuFallback: true }).catch(
-    () => null
-  );
-  const alvoNick = clean(profile?.username || nick);
-  const cid = String(profile?.cid || "");
-  if (!/^\d+$/.test(cid)) return `❌ Nick "${nick}" não encontrado no IMVU.`;
-
-  const wait = consumirCooldownMensagem(roomId, cid);
-  if (wait) {
-    return `⏳ Aguarde ${wait}s para chamar ${alvoNick} de novo.`;
-  }
-
-  const caller =
-    nomesDoAutor(context.author, context.participant)[0] || "Alguém";
-  const room = guardianBot?.roomContext?.(roomId);
-  const roomName = clean(room?.name) || "a sala";
-  const inRoom = guardianBot?.hasParticipant?.(roomId, cid);
-  const link = roomLink(roomId);
-  const texto = inRoom
-    ? `Oi, ${alvoNick}! ${caller} está te chamando aqui na sala.`
-    : `Oi, ${alvoNick}! ${caller} te chamou na sala "${roomName}". Entra aqui: ${link}`;
-
-  try {
-    await enviarMensagemPrivada({
-      roomId,
-      cid,
-      texto: texto.slice(0, PRIVATE_MSG_MAX_CHARS),
-    });
-  } catch (error) {
-    return mensagemDeErroEnvio(error);
-  }
-
-  return `✅ Convite enviado para ${alvoNick}.`;
-}
-
-async function cmdMsg(roomId, args, context = {}) {
-  const raw = String(args || "").trim();
-  const match = /^(@?[\p{L}\p{N}_.-]{2,32})\s+([\s\S]+)$/u.exec(raw);
-  if (!match) return "⚠️ Uso: !msg [nick] [mensagem]";
-
-  const nick = safeNick(match[1]);
-  const texto = match[2]
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, PRIVATE_MSG_MAX_CHARS);
-  if (!nick || !texto) return "⚠️ Uso: !msg [nick] [mensagem]";
-
-  const profile = await resolveProfile(nick, { catvuFallback: true }).catch(
-    () => null
-  );
-  const alvoNick = clean(profile?.username || nick);
-  const cid = String(profile?.cid || "");
-  if (!/^\d+$/.test(cid)) return `❌ Nick "${nick}" não encontrado no IMVU.`;
-
-  const wait = consumirCooldownMensagem(roomId, cid);
-  if (wait) {
-    return `⏳ Aguarde ${wait}s para mandar outra mensagem para ${alvoNick}.`;
-  }
-
-  const caller =
-    nomesDoAutor(context.author, context.participant)[0] || "Alguém";
-  const mensagem = `Mensagem de ${caller}: ${texto}`.slice(
-    0,
-    PRIVATE_MSG_MAX_CHARS
-  );
-
-  try {
-    await enviarMensagemPrivada({ roomId, cid, texto: mensagem });
-  } catch (error) {
-    return mensagemDeErroEnvio(error);
-  }
-
-  return `✅ Mensagem enviada para ${alvoNick}.`;
-}
-
 async function radarForNick(nick) {
   const profile = await resolveProfile(nick);
   const alvoNick = clean(profile?.username || nick);
@@ -1297,20 +1164,12 @@ async function buildRadarContext(text, roomId = "") {
   }
 }
 
-async function handleCommand({
-  roomId,
-  text,
-  userId,
-  author,
-  participant,
-} = {}) {
+async function handleCommand({ roomId, text } = {}) {
   const id = clean(roomId);
   if (!/^\d+-\d+$/.test(id)) return null;
 
   const command = parseCommand(text);
   if (!command) return null;
-
-  const context = { userId, author, participant };
 
   try {
     switch (command.name) {
@@ -1322,14 +1181,10 @@ async function handleCommand({
         return await cmdParar(id, command.args);
       case "historico":
         return await cmdHistorico(id, command.args);
-      case "chamar":
-        return await cmdChamar(id, command.args, context);
-      case "msg":
-        return await cmdMsg(id, command.args, context);
       case "":
-        return "📜 Comandos: !vigiar [nick] · !localizar [nick] · !parar [nick] · !historico [nick] · !chamar [nick] · !msg [nick] [texto]";
+        return "📜 Comandos: !vigiar [nick] · !localizar [nick] · !parar [nick] · !historico [nick]";
       default:
-        return "❓ Comando não reconhecido. Use !vigiar, !localizar, !parar, !historico, !chamar ou !msg.";
+        return "❓ Comando não reconhecido. Use !vigiar, !localizar, !parar ou !historico.";
     }
   } catch (error) {
     log.warn(`[commands] ${command.name} falhou: ${error?.message || error}`);

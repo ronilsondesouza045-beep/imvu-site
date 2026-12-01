@@ -154,7 +154,6 @@ TAVILY_API_KEY=sua_chave_tavily
 | `LOCATE_API_INTERVAL_MS` | intervalo da checagem completa (tracker/API/Catvu) do `!localizar` (padrão 600000 ms = 10 min) |
 | `LOCATE_MAX_MS` | tempo máximo da busca em segundo plano do `!localizar` (padrão 86400000 ms = 24 h) |
 | `LOCATE_REWATCH_MS` | intervalo para reexecutar o watch do `!localizar` (equivalente a apertar Vigiar de novo; padrão 60000 ms) |
-| `GUARDIAN_MSG_COOLDOWN_MS` | cooldown por alvo nos comandos `!chamar`/`!msg` (padrão 10000 ms) |
 | `NVIDIA_API_KEY` | chave da NVIDIA NIM (https://build.nvidia.com) usada pelo cérebro do Guardião |
 | `NVIDIA_MODEL` | modelo NVIDIA NIM (padrão `nvidia/nemotron-3.5-lightning-30b-a3b`); a resposta usa streaming e separa `reasoning_content` (log interno) de `content` (chat) |
 | `NVIDIA_TIMEOUT_MS` | tempo máximo da resposta da IA em ms (padrão 90000) |
@@ -329,14 +328,10 @@ A aba **🛡️ Ferramentas para Sala** substituiu o antigo módulo de música. 
 | `!localizar [nick]` | Procura até achar; mostra ocupantes e o link da sala. Se não achar de imediato, continua em segundo plano por até 24h. |
 | `!parar [nick]` | Remove o alvo do monitoramento e cancela buscas do `!localizar`. |
 | `!historico [nick]` | Mostra até 10 salas recentes, com “há 2h”, “há 1h” quando o backend observou a visita. |
-| `!chamar [nick]` | Chama a pessoa para a sala: whisper se ela estiver presente, IM com o link se não estiver. |
-| `!msg [nick] [texto]` | Envia uma mensagem privada (whisper/IM). |
 
 O `!historico` cruza três fontes: a tabela `historico_salas` (alimentada pelo índice de salas públicas a cada 3 min e pelo tracker dos alvos vigiados), a tabela antiga de visitas e o `recent_rooms` do IMVU. O IMVU só entrega `recent_rooms` para a própria conta logada (o rastreador), então para os outros nicks o histórico cresce conforme o backend vê a pessoa nas salas públicas ou enquanto ela está sendo vigiada.
 
 O `!localizar` consulta o índice de salas públicas a cada 20 s e faz uma checagem completa (tracker/API/Catvu) a cada 10 min. Se ainda não achou, ele também liga o mesmo watch do botão **Vigiar** e reexecuta esse watch a cada 60 s — é o equivalente a apertar Vigiar automaticamente até encontrar. Quando encontra, envia no chat o nome da sala, os ocupantes e o link direto `https://www.imvu.com/next/chat/room-<id>/`. A busca continua em segundo plano por até 24 h ou até você usar `!parar [nick]`.
-
-Os comandos `!chamar` e `!msg` são abertos para todos na sala. O cooldown por alvo é `GUARDIAN_MSG_COOLDOWN_MS` (padrão 10 s) para evitar spam/ban. Mandar IM para quem não é amigo exige e-mail verificado na conta do bot; se o IMVU bloquear, o bot avisa no chat.
 
 **IA (NVIDIA NIM):** crie uma API key em https://build.nvidia.com/ e defina `NVIDIA_API_KEY` no `backend/.env` e nas variáveis de ambiente do Render (serviço `imvu-site-backend`). O modelo padrão é `nvidia/nemotron-3.5-lightning-30b-a3b` e pode ser trocado por `NVIDIA_MODEL`. Sem a chave, o bot entra na sala mas não conversa.
 

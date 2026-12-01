@@ -12,7 +12,7 @@ import {
   respostaDiretaDaSala,
 } from "../src/aiEngine.js";
 
-test("parseCommand reconhece os comandos", () => {
+test("parseCommand reconhece os quatro comandos", () => {
   assert.deepEqual(
     { name: parseCommand("!vigiar Maria")?.name, args: parseCommand("!vigiar Maria")?.args },
     { name: "vigiar", args: "Maria" }
@@ -21,10 +21,6 @@ test("parseCommand reconhece os comandos", () => {
   assert.equal(parseCommand("!localizar @ir0ni")?.args, "@ir0ni");
   assert.equal(parseCommand("!histórico lsaory")?.name, "historico");
   assert.equal(parseCommand("!parar Maria")?.name, "parar");
-  assert.equal(parseCommand("!chamar @Maria")?.name, "chamar");
-  assert.equal(parseCommand("!chamar @Maria")?.args, "@Maria");
-  assert.equal(parseCommand("!msg Maria oi tudo bem")?.name, "msg");
-  assert.equal(parseCommand("!msg Maria oi tudo bem")?.args, "Maria oi tudo bem");
 });
 
 test("parseCommand ignora mensagens normais", () => {

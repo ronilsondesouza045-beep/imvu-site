@@ -17,16 +17,6 @@ const COMMAND_ALIASES = new Map([
   ["remover", "parar"],
   ["historico", "historico"],
   ["history", "historico"],
-  ["chamar", "chamar"],
-  ["chama", "chamar"],
-  ["convidar", "chamar"],
-  ["convida", "chamar"],
-  ["invite", "chamar"],
-  ["msg", "msg"],
-  ["mensagem", "msg"],
-  ["pm", "msg"],
-  ["enviar", "msg"],
-  ["manda", "msg"],
 ]);
 
 const STOPWORDS = new Set([
