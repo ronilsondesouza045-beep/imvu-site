@@ -6603,7 +6603,7 @@ body[data-view="look"] .alert-cta {
   .terms-card {
     width: 100%;
     max-width: 420px;
-    max-height: 88vh;
+    max-height: 80vh;
     height: auto;
     border: 1px solid rgba(167, 139, 250, 0.24);
     border-radius: 18px;
