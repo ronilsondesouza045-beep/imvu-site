@@ -160,6 +160,14 @@
     lookModal: $("#lookModal"),
     lookModalBody: $("#lookModalBody"),
     lookModalClose: $("#lookModalClose"),
+    natalForm: $("#natalForm"),
+    natalInput: $("#natalInput"),
+    natalBtn: $("#natalBtn"),
+    natalStatus: $("#natalStatus"),
+    natalError: $("#natalError"),
+    natalSuccess: $("#natalSuccess"),
+    natalSuccessText: $("#natalSuccessText"),
+    natalSuccessCode: $("#natalSuccessCode"),
   };
 
   // ---------------- utilidades ----------------
@@ -2968,6 +2976,170 @@
   const savedLookNick = safeStorage.get("look:nick");
   if (savedLookNick && els.lookInput && !els.lookInput.value) {
     els.lookInput.value = savedLookNick;
+  }
+
+  // ---------------- presente de Natal ----------------
+
+  const natalState = { busy: false };
+
+  function getNatalFingerprint() {
+    try {
+      const nav = window.navigator || {};
+      const scr = window.screen || {};
+      const parts = [
+        nav.userAgent || "",
+        nav.language || "",
+        Array.isArray(nav.languages) ? nav.languages.join(",") : "",
+        scr.width || 0,
+        scr.height || 0,
+        scr.colorDepth || 0,
+        nav.hardwareConcurrency || 0,
+        nav.deviceMemory || 0,
+        nav.platform || "",
+        Intl?.DateTimeFormat?.()?.resolvedOptions?.().timeZone || "",
+      ];
+      const text = parts.join("|");
+      let hash = 2166136261;
+      for (let index = 0; index < text.length; index += 1) {
+        hash ^= text.charCodeAt(index);
+        hash = Math.imul(hash, 16777619);
+      }
+      return `fp_${(hash >>> 0).toString(16)}`;
+    } catch {
+      return "";
+    }
+  }
+
+  function setNatalBusy(busy) {
+    natalState.busy = Boolean(busy);
+    if (els.natalBtn) {
+      els.natalBtn.disabled = Boolean(busy);
+      els.natalBtn.textContent = busy
+        ? "Enviando..."
+        : "Resgatar 200 créditos";
+    }
+    els.natalStatus?.classList.toggle("hidden", !busy);
+  }
+
+  function setNatalError(message) {
+    if (!els.natalError) return;
+    els.natalError.textContent = message || "";
+    els.natalError.classList.toggle("hidden", !message);
+    els.natalSuccess?.classList.add("hidden");
+  }
+
+  function setNatalSuccess(message, transactionId) {
+    if (!els.natalSuccess) return;
+    if (els.natalSuccessText) {
+      els.natalSuccessText.textContent = message || "Presente enviado!";
+    }
+    if (els.natalSuccessCode) {
+      els.natalSuccessCode.textContent = transactionId
+        ? `Código do envio: ${transactionId}`
+        : "";
+    }
+    els.natalSuccess.classList.remove("hidden");
+    els.natalError?.classList.add("hidden");
+  }
+
+  function natalErrorMessage(code, fallback) {
+    switch (String(code || "")) {
+      case "already_claimed":
+        return "Você já resgatou nas últimas 24 horas. Volte amanhã.";
+      case "no_balance":
+        return "O presente está temporariamente indisponível: o bot ainda não tem saldo. Tente novamente mais tarde.";
+      case "not_found":
+        return "Nick não encontrado no IMVU. Confira o nick e tente de novo.";
+      case "lookup_failed":
+      case "wallet_unavailable":
+        return "Não consegui consultar agora. Tente novamente em instantes.";
+      case "rate_limited":
+      case "busy":
+        return "Calma! Aguarde alguns segundos e tente de novo.";
+      case "budget":
+        return "O limite de presentes de hoje foi atingido. Volte amanhã.";
+      case "two_factor":
+        return "O envio está bloqueado por 2FA no bot. O dono precisa ajustar.";
+      case "email_verification":
+        return "Uma das contas precisa ter o e-mail verificado no IMVU para receber créditos.";
+      case "limit":
+        return "O IMVU limitou a transferência agora. Tente novamente mais tarde.";
+      case "auth_failed":
+        return "O IMVU recusou as credenciais do bot. O dono precisa conferir a senha.";
+      case "disabled":
+        return "O presente está desativado no momento.";
+      case "transfer_failed":
+        return "Não consegui enviar o presente agora. Tente novamente mais tarde.";
+      case "unknown":
+        return "Não consegui confirmar o envio. Se os créditos não aparecerem, fale com o dono e informe o código.";
+      default:
+        return fallback || "Não consegui enviar o presente agora. Tente novamente.";
+    }
+  }
+
+  async function claimNatal(event) {
+    event?.preventDefault?.();
+    if (natalState.busy) return;
+
+    const nick = String(els.natalInput?.value || "")
+      .replace(/^@+/, "")
+      .trim()
+      .slice(0, 64);
+    if (!nick) {
+      setNatalError("Digite seu nick do IMVU.");
+      els.natalInput?.focus();
+      return;
+    }
+
+    safeStorage.set("natal:nick", nick);
+    setNatalBusy(true);
+    setNatalError("");
+
+    try {
+      const response = await fetch(`${HTTP_BASE}/api/christmas/claim`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          nick,
+          clientId: getRadarClientId(),
+          fingerprint: getNatalFingerprint(),
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+
+      if (response.ok && data.ok) {
+        const amount = Number(data.amount) || 200;
+        const username = String(data.username || nick);
+        setNatalSuccess(
+          `Presente enviado! ${amount} créditos foram para ${username}.`,
+          data.transactionId
+        );
+        return;
+      }
+
+      const message = natalErrorMessage(data.code, data.error);
+      if (data.code === "unknown" && data.transactionId) {
+        setNatalError(`${message} ${data.transactionId}`);
+      } else {
+        setNatalError(message);
+      }
+    } catch {
+      setNatalError(
+        "Não consegui falar com o servidor. Verifique sua conexão e tente de novo."
+      );
+    } finally {
+      setNatalBusy(false);
+    }
+  }
+
+  els.natalForm?.addEventListener("submit", claimNatal);
+  els.natalInput?.addEventListener("input", () => {
+    els.natalError?.classList.add("hidden");
+    els.natalSuccess?.classList.add("hidden");
+  });
+  const savedNatalNick = safeStorage.get("natal:nick");
+  if (savedNatalNick && els.natalInput && !els.natalInput.value) {
+    els.natalInput.value = savedNatalNick;
   }
 
   // Enter no input já usa o form. Botão "Parar" fica oculto até vigiar.

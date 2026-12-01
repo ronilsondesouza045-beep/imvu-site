@@ -27,6 +27,7 @@ import {
   ROOM_CACHE_TTL_MS,
 } from "./src/roomCache.js";
 import { SITE_URL } from "./src/site.js";
+import { createChristmasGift } from "./src/christmas.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 8080;
@@ -67,6 +68,32 @@ const detective = initDetective({ tracker, guardianBot, log });
 // Comandos de chat (!vigiar, !localizar, !parar, !historico) + radar
 // automatico para perguntas sobre pessoas.
 const commands = initGuardianCommands({ tracker, guardianBot, detective, log });
+
+// Presente de Natal: 200 creditos por pessoa a cada 24h. O modulo confere
+// saldo real do bot e so envia depois de resolver o nick exato no IMVU.
+let christmasGift = null;
+try {
+  christmasGift = createChristmasGift({
+    dbPath:
+      process.env.CHRISTMAS_DB ||
+      process.env.GUARDIAN_DB ||
+      path.join(__dirname, "data", "radar.db"),
+    amount: process.env.CHRISTMAS_CREDITS || 200,
+    dailyBudget: process.env.CHRISTMAS_DAILY_BUDGET || 0,
+    resolveNick: async (nick) => {
+      const logged = await tracker.ensureLogin();
+      if (!logged) {
+        throw new Error(tracker.api.lastError || "login do rastreador falhou");
+      }
+      return tracker.api.resolve(nick);
+    },
+    getWallet: () => guardianBot.walletStatus(),
+    giveCredits: (payload) => guardianBot.giveCredits(payload),
+    log,
+  });
+} catch (error) {
+  log.error(`[natal] init falhou: ${error?.message || error}`);
+}
 
 tracker.onRoomChange = (track, previousRoom) => {
   commands.recordTrackedRoom(track);
@@ -225,6 +252,84 @@ app.get("/api/look/:nick", async (req, res) => {
     res.json({ ok: true, ...look });
   } catch (error) {
     res.status(500).json({ error: error?.message || String(error) });
+  }
+});
+
+const CHRISTMAS_STATUS = {
+  already_claimed: 409,
+  no_balance: 503,
+  not_found: 404,
+  budget: 429,
+  busy: 429,
+  rate_limited: 429,
+  lookup_failed: 503,
+  wallet_unavailable: 503,
+  two_factor: 503,
+  email_verification: 422,
+  limit: 429,
+  auth_failed: 503,
+  invalid_nick: 400,
+  transfer_failed: 502,
+  unknown: 502,
+  error: 500,
+};
+
+app.post("/api/christmas/claim", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  if (!christmasGift) {
+    res.status(503).json({
+      ok: false,
+      code: "disabled",
+      error: "O presente de Natal esta desativado no momento.",
+    });
+    return;
+  }
+
+  const nick = safeNick(req.body?.nick);
+  if (!nick) {
+    res.status(400).json({
+      ok: false,
+      code: "invalid_nick",
+      error: "Digite um nick valido.",
+    });
+    return;
+  }
+
+  const ip = String(req.ip || req.socket.remoteAddress || "");
+  if (!allowBotAction(`natal:${ip}`, 2_500)) {
+    res.status(429).json({
+      ok: false,
+      code: "rate_limited",
+      error: "Calma! Tente de novo em alguns segundos.",
+    });
+    return;
+  }
+
+  const clientId = readClientId(req.body?.clientId);
+  const rawFingerprint = String(req.body?.fingerprint || "").trim();
+  const fingerprint = /^[A-Za-z0-9_-]{6,128}$/.test(rawFingerprint)
+    ? rawFingerprint
+    : "";
+
+  try {
+    const result = await christmasGift.claim({
+      nick,
+      ip,
+      clientId,
+      fingerprint,
+    });
+    const status = result.ok ? 200 : CHRISTMAS_STATUS[result.code] || 500;
+    if (!result.ok) {
+      log.info(`[natal] ${result.code} nick=${nick} ip=${ip}`);
+    }
+    res.status(status).json(result);
+  } catch (error) {
+    log.error(`[natal] claim falhou: ${error?.stack || error}`);
+    res.status(500).json({
+      ok: false,
+      code: "error",
+      error: "Nao consegui processar o presente agora. Tente novamente.",
+    });
   }
 });
 
@@ -1020,6 +1125,7 @@ function shutdown(signal) {
   telegram.stop();
   void guardianBot.shutdown().catch(() => {});
   closeRoomCache();
+  christmasGift?.close();
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 5_000).unref();
 }

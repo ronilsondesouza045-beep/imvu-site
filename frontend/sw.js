@@ -1,6 +1,6 @@
 ﻿/* IMVU Radar - service worker: cache do app + Web Push */
 
-const CACHE_NAME = 'imvu-radar-v31';
+const CACHE_NAME = 'imvu-radar-v32';
 const urlsToCache = [
   '/imvu-site/',
   '/imvu-site/index.html',
@@ -10,7 +10,8 @@ const urlsToCache = [
   '/imvu-site/manifest.json',
   '/imvu-site/icons/radar-icon-192.png',
   '/imvu-site/icons/radar-icon-512.png',
-  '/imvu-site/icons/apple-touch-icon.png'
+  '/imvu-site/icons/apple-touch-icon.png',
+  '/imvu-site/assets/natal-2027.webp'
 ];
 
 self.addEventListener('install', event => {

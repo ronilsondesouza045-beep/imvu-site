@@ -425,7 +425,7 @@
       document.title = "Guardião de Sala — IMVU Radar";
       fetchStatus({ silent: true });
     } else if (isLook) {
-      document.title = "Extrator de Look — IMVU Radar";
+      document.title = "Natal 2027 — IMVU Radar";
     } else {
       document.title = "IMVU Radar — presença em tempo real";
     }

@@ -16,7 +16,7 @@
     <meta property="og:title" content="IMVU Radar — Conecte, Descubra, Explore" />
     <meta
       property="og:description"
-      content="Radar em tempo real para IMVU: veja a sala, os ocupantes, o look e receba alertas. Conecte, descubra, explore."
+      content="Radar em tempo real para IMVU: veja a sala, os ocupantes e receba alertas. Conecte, descubra, explore."
     />
     <meta
       property="og:image"
@@ -35,7 +35,7 @@
     <meta name="twitter:title" content="IMVU Radar — Conecte, Descubra, Explore" />
     <meta
       name="twitter:description"
-      content="Radar em tempo real para IMVU: veja a sala, os ocupantes, o look e receba alertas. Conecte, descubra, explore."
+      content="Radar em tempo real para IMVU: veja a sala, os ocupantes e receba alertas. Conecte, descubra, explore."
     />
     <meta
       name="twitter:image"
@@ -130,7 +130,7 @@
           🛡️ <span class="tab-label-full">Ferramentas para Sala</span><span class="tab-label-short">Sala</span>
         </button>
         <button id="tabLook" class="view-tab" type="button" data-view="look">
-          🕵️ <span class="tab-label-full">Extrator de Look</span><span class="tab-label-short">Look</span>
+          🎄 <span class="tab-label-full">Natal 2027</span><span class="tab-label-short">Natal</span>
         </button>
       </nav>
 
@@ -436,43 +436,94 @@
       </div>
 
       <div id="lookView" class="hidden">
-        <section class="look-hero">
-          <span class="eyebrow">Extrator de Look · IMVU</span>
-          <h1 class="font-display">Copie qualquer Look</h1>
-          <p>Digite o nick, veja o avatar 2D, todas as peças e o valor total em créditos.</p>
-        </section>
+        <section class="christmas-shell" aria-labelledby="natalTitle">
+          <div class="christmas-art-wrap">
+            <img
+              class="christmas-art"
+              src="./assets/natal-2027.webp"
+              alt="Natal de 2027 no Café de Inverno — presente no IMVU, receba até 200 créditos por dia"
+              width="1200"
+              height="1200"
+              loading="lazy"
+              decoding="async"
+            />
+            <span class="christmas-badge">Presente de Natal</span>
+          </div>
 
-        <section class="card look-panel">
-          <form id="lookForm" class="look-form" novalidate>
-            <div class="look-input-row">
+          <div class="christmas-panel">
+            <span class="christmas-eyebrow">Natal de 2027 · IMVU</span>
+            <h1 id="natalTitle" class="font-display christmas-title">Resgate seu presente</h1>
+            <p class="christmas-lead">
+              Digite seu nick e receba <strong>200 créditos</strong> direto do bot.
+              Um presente por pessoa a cada 24 horas.
+            </p>
+
+            <div class="christmas-amount" aria-label="Valor do presente">
+              <span class="christmas-amount-coin">CR</span>
+              <span class="christmas-amount-value">200</span>
+              <span class="christmas-amount-label">créditos IMVU</span>
+            </div>
+
+            <form id="natalForm" class="christmas-form" novalidate>
+              <label class="sr-only" for="natalInput">Nick do IMVU</label>
               <input
-                id="lookInput"
-                class="look-input"
+                id="natalInput"
+                class="christmas-input"
                 type="text"
-                placeholder="Digite o nick do IMVU (ex: ir0ni)"
+                placeholder="Digite seu nick do IMVU"
                 autocomplete="off"
                 autocapitalize="off"
                 spellcheck="false"
                 maxlength="64"
-                aria-label="Nick do IMVU para extrair o look"
+                aria-label="Nick do IMVU para receber o presente"
               />
-              <button id="lookBtn" class="btn-primary look-btn" type="submit">Extrair Look</button>
-            </div>
-          </form>
+              <button id="natalBtn" class="christmas-btn" type="submit">Resgatar 200 créditos</button>
+            </form>
 
-          <div id="lookStatus" class="look-status hidden" role="status" aria-live="polite">
-            <span class="look-spinner" aria-hidden="true"></span>
-            <span>Extraindo look... isso pode levar alguns segundos.</span>
+            <div id="natalStatus" class="christmas-status hidden" role="status" aria-live="polite">
+              <span class="christmas-spinner" aria-hidden="true"></span>
+              <span>Enviando seu presente...</span>
+            </div>
+
+            <div id="natalError" class="christmas-error hidden" role="alert"></div>
+
+            <div id="natalSuccess" class="christmas-success hidden" role="status" aria-live="polite">
+              <span class="christmas-success-icon" aria-hidden="true">✓</span>
+              <div class="christmas-success-copy">
+                <strong id="natalSuccessText">Presente enviado!</strong>
+                <span id="natalSuccessCode" class="christmas-code"></span>
+              </div>
+            </div>
+
+            <p class="christmas-note">
+              O envio é feito pelo bot para a conta do nick informado. Confira o nick antes de resgatar.
+              1 resgate por nick, navegador e rede a cada 24h. A conta de destino precisa ter e-mail
+              verificado no IMVU; o IMVU pode aplicar limite de transferência. Sujeito à disponibilidade de saldo.
+            </p>
           </div>
+        </section>
 
-          <div id="lookError" class="look-error hidden" role="alert"></div>
-
-          <div id="lookResult" class="hidden">
-            <div id="lookPrivacyNote" class="look-privacy-note hidden">
-              ⚠️ Looks salvos podem estar incompletos devido à privacidade do IMVU. Mostrando looks capturados publicamente.
+        <section class="christmas-rules card">
+          <div class="christmas-rule">
+            <span class="christmas-rule-number">01</span>
+            <div>
+              <strong>Digite seu nick</strong>
+              <p>Use o nick da conta IMVU, não o nome de exibição.</p>
             </div>
-            <div id="lookGallery" class="look-gallery hidden" aria-live="polite"></div>
-            <div id="lookSingle" class="look-single hidden"></div>
+          </div>
+          <div class="christmas-rule">
+            <span class="christmas-rule-number">02</span>
+            <div>
+              <strong>Receba 200 créditos</strong>
+              <p>O bot envia direto para a sua conta, sem presente de produto.</p>
+            </div>
+          </div>
+          <div class="christmas-rule">
+            <span class="christmas-rule-number">03</span>
+            <div>
+              <strong>Volte em 24h</strong>
+              <p>O mesmo nick, navegador ou rede só resgata de novo no dia seguinte.</p>
+            </div>
           </div>
         </section>
       </div>

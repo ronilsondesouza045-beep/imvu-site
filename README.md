@@ -515,3 +515,16 @@ O backend usa `ws` com uma conexão de longa duração para o IMQ e processos em
 - `MAX_WATCHERS` limita o custo. Cada alvo assina até 800 filas; com muitos alvos simultâneos, aumente apenas se o host aguentar.
 - A API do IMVU não é oficial/documentada para esse uso e pode mudar sem aviso. Se um endpoint mudar, ajuste `backend/src/imvu.js`.
 - Credenciais ficam somente no `.env`/variáveis de ambiente do backend. O frontend nunca as recebe.
+
+---
+
+## Presente de Natal 2027
+
+A aba **Natal 2027** substituiu o extrator de look. O usuário digita o nick, o backend confere o saldo pago do bot e envia **200 créditos** pelo gateway legado do IMVU (`gateway.giveCreditsAndProducts2`, em `secure.imvu.com/api/xmlrpc/gateway.php`).
+
+- 1 resgate por nick, IP, navegador e fingerprint a cada 24h.
+- O bot precisa ter **créditos pagos**; `promo_credits` não são transferíveis.
+- As duas contas (bot e destino) precisam ter e-mail verificado no IMVU.
+- O IMVU pode aplicar limite de transferência e a regra de 24h após comprar créditos.
+- O endpoint é `POST /api/christmas/claim`; o frontend nunca recebe as credenciais.
+- Envs opcionais: `CHRISTMAS_CREDITS` (padrão 200), `CHRISTMAS_DAILY_BUDGET` (0 = sem teto; o saldo do bot é o limite), `CHRISTMAS_DB` (padrão `data/radar.db`) e `IMVU_GATEWAY_URL`.

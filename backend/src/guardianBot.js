@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { Client } from "@imvu/client";
 import { Bot } from "@imvu/bot";
+import { XmlRpcGateway } from "@imvu/xmlrpc";
 import {
   gerarResposta,
   podeResponder,
@@ -97,6 +98,7 @@ class GuardianBot {
   constructor() {
     this.client = null;
     this.bot = null;
+    this.creditGateway = null;
     this.loginPromise = null;
     this.loginBlockedUntil = 0;
     this.loginFailures = 0;
@@ -384,6 +386,76 @@ class GuardianBot {
     });
 
     return this.loginPromise;
+  }
+
+  async walletStatus() {
+    await this.ensureBot();
+    if (!this.client?.authenticated) throw new Error("Bot nao conectado.");
+    return this.client.account.wallet.status();
+  }
+
+  async giveCredits({ username, amount, transactionId } = {}) {
+    const preflight = (message) => {
+      const error = new Error(message);
+      error.code = "CREDIT_PREFLIGHT";
+      return error;
+    };
+
+    try {
+      await this.ensureBot();
+    } catch (error) {
+      throw preflight(error?.message || "Bot nao conectado.");
+    }
+    if (!this.client?.authenticated) throw preflight("Bot nao conectado.");
+
+    const to = clean(username);
+    const value = Math.floor(Number(amount));
+    const tx = clean(transactionId);
+    if (!to) throw preflight("Username do destinatario ausente.");
+    if (!Number.isFinite(value) || value < 1) {
+      throw preflight("Valor de creditos invalido.");
+    }
+    if (!tx) throw preflight("Transaction ID ausente.");
+
+    const credentials = this.credentials();
+    if (!credentials.configured) {
+      throw preflight("Bot nao configurado para enviar creditos.");
+    }
+    const giver = clean(
+      credentials.username || this.username || credentials.email
+    );
+    if (!giver || !credentials.password) {
+      throw preflight("Credenciais do bot ausentes.");
+    }
+
+    if (!this.creditGateway) {
+      this.creditGateway = new XmlRpcGateway({
+        endpoints: {
+          client:
+            process.env.IMVU_GATEWAY_URL ||
+            "https://secure.imvu.com/api/xmlrpc/gateway.php",
+        },
+      });
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30_000);
+    try {
+      const result = await this.creditGateway.call(
+        "gateway.giveCreditsAndProducts2",
+        [tx, giver, credentials.password, to, value, []],
+        { signal: controller.signal }
+      );
+      const preview = Array.isArray(result)
+        ? result.map((item) => String(item)).join(" | ").slice(0, 300)
+        : String(JSON.stringify(result)).slice(0, 300);
+      console.log(
+        `[guardian] creditos enviados: ${value} -> ${to} (${tx}) ${preview}`
+      );
+      return result;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   scheduleLoginBackoff() {
