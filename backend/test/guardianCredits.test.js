@@ -116,3 +116,97 @@ test("giveCredits sinaliza conta indisponivel para receber creditos", async (t) 
     }
   );
 });
+
+test("wishlist usa o limite de 600 e ignora item nao compravel", async (t) => {
+  const originalEnsure = guardianBot.ensureBot;
+  const originalClient = guardianBot.client;
+  guardianBot.ensureBot = async () => {};
+  guardianBot.client = fakeClient({
+    users: {
+      fetch: async () => ({
+        id: "222899498",
+        username: "lsaory",
+        displayName: "lSaory",
+        wishlist: async () => ({
+          page: async () => [
+            {
+              id: "1",
+              name: "Caro",
+              price: 700,
+              discountPrice: -1,
+              image: "",
+              page: "",
+              isPurchasable: true,
+            },
+            {
+              id: "2",
+              name: "Bom",
+              price: 630,
+              discountPrice: 599,
+              image: "",
+              page: "",
+              isPurchasable: true,
+            },
+            {
+              id: "3",
+              name: "Bloqueado",
+              price: 500,
+              discountPrice: -1,
+              image: "",
+              page: "",
+              isPurchasable: false,
+            },
+          ],
+        }),
+      }),
+    },
+  });
+  t.after(() => {
+    guardianBot.ensureBot = originalEnsure;
+    guardianBot.client = originalClient;
+  });
+
+  const list = await guardianBot.wishlist({
+    username: "lsaory",
+    maxCredits: 600,
+  });
+  assert.equal(list.ok, true);
+  assert.deepEqual(list.items.map((item) => item.id), ["2"]);
+  assert.equal(list.items[0].price, 599);
+});
+
+test("giveGift envia produto com product_id numerico e type 1", async (t) => {
+  const originalEnsure = guardianBot.ensureBot;
+  const originalClient = guardianBot.client;
+  const calls = [];
+  guardianBot.ensureBot = async () => {};
+  guardianBot.client = fakeClient({
+    request: async (url, options) => {
+      calls.push({ url, options });
+      return { status: "success" };
+    },
+  });
+  t.after(() => {
+    guardianBot.ensureBot = originalEnsure;
+    guardianBot.client = originalClient;
+  });
+
+  const result = await guardianBot.giveGift({
+    username: "lsaory",
+    productId: "2",
+    message: "Feliz Natal!",
+    transactionId: "tx-gift-1",
+  });
+
+  assert.equal(result.status, "success");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "/user/user-394019688/gifts");
+  assert.deepEqual(calls[0].options.data, {
+    id: "https://api.imvu.com/user/user-391509865",
+    product_id: 2,
+    is_thank_you: false,
+    txn_id: "tx-gift-1",
+    type: 1,
+    message: "Feliz Natal!",
+  });
+});

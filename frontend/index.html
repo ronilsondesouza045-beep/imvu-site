@@ -537,7 +537,7 @@
             <img
               class="christmas-art"
               src="./assets/natal-2027.webp"
-              alt="Natal de 2027 no Café de Inverno — presente no IMVU, receba até 200 créditos por dia"
+              alt="Natal de 2027 no Café de Inverno — escolha um presente de até 600 créditos da wishlist no IMVU"
               width="1200"
               height="1200"
               loading="lazy"
@@ -548,16 +548,16 @@
 
           <div class="christmas-panel">
             <span class="christmas-eyebrow">Natal de 2027 · IMVU</span>
-            <h1 id="natalTitle" class="font-display christmas-title">Resgate seu presente</h1>
+            <h1 id="natalTitle" class="font-display christmas-title">Escolha seu presente</h1>
             <p class="christmas-lead">
-              Digite seu nick e receba <strong>200 créditos</strong> direto do bot.
-              Um presente por pessoa a cada 24 horas.
+              Digite seu nick e escolha <strong>1 presente de até 600 créditos</strong> da sua
+              wishlist. O bot compra e envia o item para a sua conta.
             </p>
 
-            <div class="christmas-amount" aria-label="Valor do presente">
+            <div class="christmas-amount" aria-label="Limite do presente">
               <span class="christmas-amount-coin">CR</span>
-              <span class="christmas-amount-value">200</span>
-              <span class="christmas-amount-label">créditos IMVU</span>
+              <span class="christmas-amount-value">600</span>
+              <span class="christmas-amount-label">créditos · wishlist</span>
             </div>
 
             <form id="natalForm" class="christmas-form" novalidate>
@@ -573,12 +573,20 @@
                 maxlength="64"
                 aria-label="Nick do IMVU para receber o presente"
               />
-              <button id="natalBtn" class="christmas-btn" type="submit">Resgatar 200 créditos</button>
+              <button id="natalBtn" class="christmas-btn" type="submit" disabled>Escolha um presente</button>
             </form>
+
+            <div id="natalWishlistWrap" class="christmas-wishlist-wrap hidden">
+              <div class="christmas-wishlist-head">
+                <strong id="natalWishlistTitle">Wishlist</strong>
+                <span id="natalWishlistMeta">Escolha 1 presente de até 600 créditos</span>
+              </div>
+              <div id="natalWishlist" class="christmas-wishlist" role="list"></div>
+            </div>
 
             <div id="natalStatus" class="christmas-status hidden" role="status" aria-live="polite">
               <span class="christmas-spinner" aria-hidden="true"></span>
-              <span>Enviando seu presente...</span>
+              <span id="natalStatusText">Enviando seu presente...</span>
             </div>
 
             <div id="natalError" class="christmas-error hidden" role="alert"></div>
@@ -592,9 +600,9 @@
             </div>
 
             <p class="christmas-note">
-              O envio é feito pelo bot para a conta do nick informado. Confira o nick antes de resgatar.
-              1 resgate por nick, navegador e rede a cada 24h. A conta de destino precisa ter e-mail
-              verificado no IMVU; o IMVU pode aplicar limite de transferência. Sujeito à disponibilidade de saldo.
+              O bot só envia um item que já esteja na wishlist da conta e que custe até 600 créditos.
+              Se não houver nenhum item elegível, o envio é bloqueado. 1 resgate por nick, navegador e
+              rede a cada 24h. O IMVU pode aplicar limites. Sujeito à disponibilidade de saldo.
             </p>
           </div>
         </section>
@@ -610,8 +618,8 @@
           <div class="christmas-rule">
             <span class="christmas-rule-number">02</span>
             <div>
-              <strong>Receba 200 créditos</strong>
-              <p>O bot envia direto para a sua conta, sem presente de produto.</p>
+              <strong>Escolha um presente</strong>
+              <p>A conta precisa ter um item de até 600 créditos na wishlist. O bot compra e envia.</p>
             </div>
           </div>
           <div class="christmas-rule">
@@ -808,14 +816,13 @@
 
             <h3>9. Créditos e presente de Natal</h3>
             <p>
-              O presente de 200 créditos é enviado pelo bot, quando houver saldo
-              pago e as regras do IMVU permitirem. Créditos promocionais não são
-              transferíveis. O IMVU pode exigir e-mail verificado nas duas contas,
-              aplicar limites, bloquear transferências recém-compradas por 24 horas
-              ou recusar o envio. Não há garantia de recebimento e não cobramos por
-              isso. Tentativas de burlar o limite de 24 horas, usar contas
-              múltiplas, automação ou fraude podem ser bloqueadas. O presente não é
-              uma promessa de pagamento, investimento ou direito adquirido.
+              O presente é um item da wishlist da conta, de até 600 créditos, comprado
+              e enviado pelo bot quando houver saldo pago. A conta precisa ter o item
+              na wishlist; sem item elegível, não há envio. O IMVU pode aplicar
+              limites ou recusar o envio. Não há garantia de recebimento e não
+              cobramos por isso. Tentativas de burlar o limite de 24 horas, usar
+              contas múltiplas, automação ou fraude podem ser bloqueadas. O presente
+              não é uma promessa de pagamento, investimento ou direito adquirido.
             </p>
 
             <h3>10. Propriedade intelectual</h3>

@@ -4941,6 +4941,107 @@ body[data-view="look"] .alert-cta {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035);
 }
 
+.christmas-wishlist-wrap {
+  position: relative;
+  z-index: 1;
+  margin-top: 14px;
+  padding: 11px;
+  border: 1px solid rgba(243, 201, 105, 0.18);
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.26);
+}
+
+.christmas-wishlist-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin-bottom: 8px;
+}
+
+.christmas-wishlist-head strong {
+  color: #f4dfaa;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.christmas-wishlist-head span {
+  color: #92a99a;
+  font-size: 9px;
+  line-height: 1.4;
+}
+
+.christmas-wishlist {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  max-height: 196px;
+  overflow-y: auto;
+  padding-right: 3px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(243, 201, 105, 0.35) transparent;
+}
+
+.christmas-wish-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.035);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.christmas-wish-item:hover,
+.christmas-wish-item.is-selected {
+  border-color: rgba(243, 201, 105, 0.7);
+  background: rgba(243, 201, 105, 0.12);
+}
+
+.christmas-wish-image {
+  width: 42px;
+  height: 42px;
+  flex: 0 0 auto;
+  border-radius: 8px;
+  object-fit: cover;
+  background: rgba(0, 0, 0, 0.4);
+}
+
+.christmas-wish-image.is-broken {
+  display: none;
+}
+
+.christmas-wish-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.christmas-wish-name {
+  overflow: hidden;
+  color: #f2e7cc;
+  font-size: 9.5px;
+  font-weight: 650;
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.christmas-wish-price {
+  color: #e6c572;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
 .christmas-input {
   flex: 1;
   min-width: 0;
@@ -5246,6 +5347,52 @@ body[data-view="look"] .alert-cta {
     min-height: 32px;
     padding: 7px 8px;
     font-size: 12px;
+  }
+
+  .christmas-wishlist-wrap {
+    margin-top: 8px;
+    padding: 7px;
+    border-radius: 9px;
+  }
+
+  .christmas-wishlist-head {
+    margin-bottom: 5px;
+    gap: 2px 5px;
+  }
+
+  .christmas-wishlist-head strong {
+    font-size: 8.5px;
+  }
+
+  .christmas-wishlist-head span {
+    font-size: 7px;
+  }
+
+  .christmas-wishlist {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    max-height: 132px;
+  }
+
+  .christmas-wish-item {
+    gap: 5px;
+    padding: 4px;
+    border-radius: 7px;
+  }
+
+  .christmas-wish-image {
+    width: 30px;
+    height: 30px;
+    border-radius: 5px;
+  }
+
+  .christmas-wish-name {
+    font-size: 7.5px;
+    -webkit-line-clamp: 1;
+  }
+
+  .christmas-wish-price {
+    font-size: 7px;
   }
 
   .christmas-status,

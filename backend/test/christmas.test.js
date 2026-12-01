@@ -10,16 +10,23 @@ function setup(overrides = {}) {
   const db = new Database(":memory:");
   let clock = 1_000_000;
   const calls = { give: [] };
+  const product = {
+    id: "75139017",
+    name: "Test Gift",
+    price: 200,
+    image: "",
+    page: "",
+  };
   const gift = createChristmasGift({
     db,
-    amount: 200,
     now: () => clock,
     log: QUIET,
     resolveNick: async (nick) => ({ username: nick }),
+    getWishlist: async () => ({ ok: true, items: [product] }),
     getWallet: async () => ({ credits: 1000, credit_2fa_required: false }),
-    giveCredits: async (payload) => {
+    giveGift: async (payload) => {
       calls.give.push(payload);
-      return ["ok"];
+      return { status: "success" };
     },
     ...overrides,
   });
@@ -67,6 +74,61 @@ test("envia 200 e bloqueia o mesmo nick por 24h", async (t) => {
   });
   assert.equal(third.ok, true);
   assert.equal(calls.give.length, 2);
+});
+
+test("wishlist filtra ate 600 e envia o item escolhido", async (t) => {
+  const { db, gift, calls } = setup({
+    getWishlist: async () => ({
+      ok: true,
+      items: [
+        { id: "1", name: "Caro", price: 700, image: "", page: "" },
+        { id: "2", name: "Bom", price: 599, image: "", page: "" },
+      ],
+    }),
+  });
+  t.after(() => db.close());
+
+  const list = await gift.wishlist({ nick: "Alice" });
+  assert.equal(list.ok, true);
+  assert.deepEqual(list.items.map((item) => item.id), ["2"]);
+
+  const result = await gift.claim({
+    nick: "Alice",
+    productId: "2",
+    ip: "1.1.1.1",
+    clientId: "client-aaaa",
+    fingerprint: "fp_11111111",
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.amount, 599);
+  assert.equal(calls.give.length, 1);
+  assert.equal(calls.give[0].productId, "2");
+  assert.equal(calls.give[0].price, 599);
+});
+
+test("sem item ate 600 nao envia nada", async (t) => {
+  const { db, gift, calls } = setup({
+    getWishlist: async () => ({
+      ok: true,
+      items: [{ id: "1", name: "Caro", price: 601, image: "", page: "" }],
+    }),
+  });
+  t.after(() => db.close());
+
+  const list = await gift.wishlist({ nick: "Alice" });
+  assert.equal(list.ok, true);
+  assert.equal(list.items.length, 0);
+
+  const result = await gift.claim({
+    nick: "Alice",
+    productId: "1",
+    ip: "1.1.1.1",
+    clientId: "client-aaaa",
+    fingerprint: "fp_11111111",
+  });
+  assert.equal(result.code, "wishlist_empty");
+  assert.equal(calls.give.length, 0);
+  assert.equal(countRows(db), 0);
 });
 
 test("sem saldo real nao envia e nao registra", async (t) => {
@@ -146,7 +208,7 @@ test("nick inexato nao envia", async (t) => {
 test("falha de XML-RPC libera nova tentativa", async (t) => {
   let fail = true;
   const { db, gift } = setup({
-    giveCredits: async () => {
+    giveGift: async () => {
       if (fail) {
         const error = new Error("server busy");
         error.name = "XmlRpcFault";
@@ -181,7 +243,7 @@ test("falha de XML-RPC libera nova tentativa", async (t) => {
 test("e-mail nao verificado libera nova tentativa", async (t) => {
   let fail = true;
   const { db, gift } = setup({
-    giveCredits: async () => {
+    giveGift: async () => {
       if (fail) {
         const error = new Error("recipient email is not verified");
         error.name = "CreditTransferFault";
@@ -215,7 +277,7 @@ test("e-mail nao verificado libera nova tentativa", async (t) => {
 
 test("erro indeterminado bloqueia para evitar envio duplo", async (t) => {
   const { db, gift } = setup({
-    giveCredits: async () => {
+    giveGift: async () => {
       throw new Error("network down");
     },
   });
@@ -267,7 +329,7 @@ test("claim simultaneo retorna busy", async (t) => {
   let release;
   const gate = new Promise((resolve) => { release = resolve; });
   const { db, gift } = setup({
-    giveCredits: async () => {
+    giveGift: async () => {
       await gate;
       return ["ok"];
     },
@@ -323,7 +385,7 @@ test("aceita Guest_/display name mas envia para o username real", async (t) => {
 
 test("resposta de erro do gateway nao vira sucesso", async (t) => {
   const { db, gift } = setup({
-    giveCredits: async () => "Insufficient credits",
+    giveGift: async () => "Insufficient credits",
   });
   t.after(() => db.close());
 

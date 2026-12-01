@@ -547,6 +547,225 @@ class GuardianBot {
     }
   }
 
+  async wishlist({ username, maxCredits = 600, limit = 100 } = {}) {
+    await this.ensureBot();
+    if (!this.client?.authenticated) throw new Error("Bot nao conectado.");
+
+    const to = clean(username);
+    if (!to) throw new Error("Username do destinatario ausente.");
+
+    let recipientId = "";
+    try {
+      recipientId = clean(await this.client.utils.id(to, true));
+    } catch (error) {
+      throw creditTransferFault(
+        "recipient_not_found",
+        `Nao encontrei o usuario ${to} no IMVU.`,
+        error
+      );
+    }
+    if (!recipientId) {
+      throw creditTransferFault(
+        "recipient_not_found",
+        `Nao encontrei o usuario ${to} no IMVU.`
+      );
+    }
+
+    const user = await this.client.users.fetch(recipientId, { force: true });
+    if (!user) {
+      throw creditTransferFault(
+        "recipient_not_found",
+        `Nao encontrei o usuario ${to} no IMVU.`
+      );
+    }
+
+    const max = Math.max(
+      1,
+      Math.min(100_000, Math.floor(Number(maxCredits) || 600))
+    );
+    const pageSize = Math.max(
+      1,
+      Math.min(200, Math.floor(Number(limit) || 100))
+    );
+    const wishlist = await user.wishlist();
+    const items = await wishlist.page({ offset: 0, limit: pageSize });
+
+    const normalized = items
+      .map((item) => {
+        const listPrice = Number(item.price);
+        const salePrice = Number(item.discountPrice);
+        const price =
+          Number.isFinite(salePrice) && salePrice >= 0
+            ? salePrice
+            : listPrice;
+        return {
+          id: clean(item.id),
+          name: clean(item.name, 120),
+          price: Number.isFinite(price) ? price : -1,
+          listPrice: Number.isFinite(listPrice) ? listPrice : -1,
+          image: clean(item.image, 500),
+          page: clean(item.page, 500),
+          isPurchasable: item.isPurchasable !== false,
+        };
+      })
+      .filter(
+        (item) =>
+          item.id &&
+          item.isPurchasable &&
+          item.price > 0 &&
+          item.price <= max
+      );
+
+    return {
+      ok: true,
+      id: recipientId,
+      username: clean(user.username || to),
+      displayName: clean(user.displayName),
+      maxCredits: max,
+      items: normalized,
+    };
+  }
+
+  async giveGift({ username, productId, message = "", transactionId } = {}) {
+    const preflight = (messageText) => {
+      const error = new Error(messageText);
+      error.code = "CREDIT_PREFLIGHT";
+      return error;
+    };
+
+    try {
+      await this.ensureBot();
+    } catch (error) {
+      throw preflight(error?.message || "Bot nao conectado.");
+    }
+    if (!this.client?.authenticated) throw preflight("Bot nao conectado.");
+
+    const to = clean(username);
+    const rawProduct = clean(productId);
+    const tx = clean(transactionId);
+    const id = Number(rawProduct);
+    if (!to) throw preflight("Username do destinatario ausente.");
+    if (!Number.isFinite(id) || id < 1) {
+      throw preflight("ID do presente invalido.");
+    }
+    if (!tx) throw preflight("Transaction ID ausente.");
+
+    let recipientId = "";
+    try {
+      recipientId = clean(await this.client.utils.id(to, true));
+    } catch (error) {
+      throw creditTransferFault(
+        "recipient_not_found",
+        `Nao encontrei o usuario ${to} no IMVU.`,
+        error
+      );
+    }
+    if (!recipientId) {
+      throw creditTransferFault(
+        "recipient_not_found",
+        `Nao encontrei o usuario ${to} no IMVU.`
+      );
+    }
+
+    const giverId = clean(
+      this.client.rest?.cid || this.client.account?.id || ""
+    );
+    if (!giverId) throw preflight("ID da conta do bot indisponivel.");
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30_000);
+    try {
+      const result = await this.client.request(`/user/user-${giverId}/gifts`, {
+        method: "POST",
+        signal: controller.signal,
+        data: {
+          id: `https://api.imvu.com/user/user-${recipientId}`,
+          product_id: id,
+          is_thank_you: false,
+          txn_id: tx,
+          type: 1,
+          message: clean(message, 200),
+        },
+      });
+      console.log(
+        `[guardian] presente enviado: product=${id} -> ${to} (${tx})`
+      );
+      return result;
+    } catch (error) {
+      const apiCode = clean(
+        error?.apiCode ||
+          error?.response?.api_error_code ||
+          error?.body?.api_error_code ||
+          ""
+      ).toLowerCase();
+      const text = `${apiCode} ${String(error?.message || "")}`.toLowerCase();
+
+      if (/insufficient|not enough|sem saldo|no credits/.test(text)) {
+        throw creditTransferFault(
+          "insufficient_credits",
+          "O bot ficou sem saldo para enviar esse presente.",
+          error
+        );
+      }
+      if (/not found|no users|unknown user|invalid.*user|user.*not found/.test(text)) {
+        throw creditTransferFault(
+          "recipient_not_found",
+          `Nao encontrei o usuario ${to} no IMVU.`,
+          error
+        );
+      }
+      if (/not giftable|already owned|recipient.*restricted|gift.*unavailable|user_gift-204/.test(text)) {
+        throw creditTransferFault(
+          "gift_unavailable",
+          "O IMVU nao esta liberando esse presente para essa conta agora.",
+          error
+        );
+      }
+      if (/validation|product_id|invalid.*product/.test(text)) {
+        throw creditTransferFault(
+          "gift_invalid",
+          "Esse item da wishlist nao pode ser enviado agora.",
+          error
+        );
+      }
+      if (/24 hours|limit|too many|exceeded|transfer.*blocked/.test(text)) {
+        throw creditTransferFault(
+          "rate_limited",
+          "O IMVU limitou o envio agora.",
+          error
+        );
+      }
+      if (/2fa|two.factor|two factor/.test(text)) {
+        throw creditTransferFault(
+          "two_factor",
+          "O envio do bot esta bloqueado por 2FA.",
+          error
+        );
+      }
+      if (/password|login|credentials|auth/.test(text)) {
+        throw creditTransferFault(
+          "auth_failed",
+          "O IMVU recusou as credenciais do bot.",
+          error
+        );
+      }
+      if (error?.name === "AbortError") {
+        throw creditTransferFault(
+          "gift_failed",
+          "O envio demorou demais para responder.",
+          error
+        );
+      }
+      throw creditTransferFault(
+        "gift_failed",
+        String(error?.message || "O IMVU recusou o envio do presente."),
+        error
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   scheduleLoginBackoff() {
     this.loginFailures += 1;
     const delay = Math.min(

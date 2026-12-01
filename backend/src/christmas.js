@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { createSqliteStore } from "./christmasStore.js";
 
 /**
- * Presente de Natal do bot: 200 creditos por pessoa a cada 24h.
+ * Presente de Natal do bot: um item da wishlist de ate 600 creditos
+ * por pessoa a cada 24h.
  *
  * O bloqueio e server-side e combina nick, IP, clientId do navegador e
  * fingerprint do dispositivo. O envio so acontece depois de conferir o
@@ -17,7 +18,7 @@ import { createSqliteStore } from "./christmasStore.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const RETENTION_MS = 30 * DAY_MS;
-const DEFAULT_AMOUNT = 200;
+const DEFAULT_MAX_GIFT_CREDITS = 600;
 const MAX_TEXT = 128;
 const MAX_NICK = 64;
 const BLOCK_STATUSES = new Set(["pending", "sent", "unknown"]);
@@ -30,9 +31,11 @@ const clean = (value, max = MAX_TEXT) =>
 
 const keyOf = (value, max = MAX_TEXT) => clean(value, max).toLowerCase();
 
-const amountOf = (value) => {
+const maxCreditsOf = (value) => {
   const number = Math.floor(Number(value));
-  return Number.isFinite(number) && number > 0 ? number : DEFAULT_AMOUNT;
+  return Number.isFinite(number) && number > 0
+    ? number
+    : DEFAULT_MAX_GIFT_CREDITS;
 };
 
 function receiptText(result) {
@@ -109,6 +112,27 @@ function friendlyFault(error) {
       code: "recipient_unavailable",
       error:
         "O IMVU nao esta liberando o recebimento de creditos para essa conta agora. Nao e o nosso site; tente mais tarde ou outro nick.",
+    };
+  }
+  if (code === "gift_unavailable") {
+    return {
+      code: "gift_unavailable",
+      error:
+        "O IMVU nao liberou o envio desse presente para essa conta agora. Tente outro item da wishlist ou mais tarde.",
+    };
+  }
+  if (code === "gift_invalid") {
+    return {
+      code: "gift_invalid",
+      error:
+        "Esse item da wishlist nao pode ser enviado agora. Tente outro presente.",
+    };
+  }
+  if (code === "gift_failed") {
+    return {
+      code: "gift_failed",
+      error:
+        "O IMVU recusou o envio do presente agora. Tente outro item ou volte mais tarde.",
     };
   }
   if (code === "insufficient_credits") {
@@ -277,22 +301,26 @@ export function createChristmasGift({
   store = null,
   dbPath,
   db = null,
-  amount = DEFAULT_AMOUNT,
+  maxGiftCredits = DEFAULT_MAX_GIFT_CREDITS,
   dailyBudget = 0,
   resolveNick,
+  getWishlist,
   getWallet,
-  giveCredits,
+  giveGift,
   now = Date.now,
   log = console,
 } = {}) {
   if (typeof resolveNick !== "function") {
     throw new Error("resolveNick obrigatorio");
   }
+  if (typeof getWishlist !== "function") {
+    throw new Error("getWishlist obrigatorio");
+  }
   if (typeof getWallet !== "function") {
     throw new Error("getWallet obrigatorio");
   }
-  if (typeof giveCredits !== "function") {
-    throw new Error("giveCredits obrigatorio");
+  if (typeof giveGift !== "function") {
+    throw new Error("giveGift obrigatorio");
   }
 
   const claimStore = store || createSqliteStore({ dbPath, db });
@@ -304,12 +332,113 @@ export function createChristmasGift({
     throw new Error("Store do presente de Natal invalido.");
   }
 
-  const claimAmount = amountOf(amount);
+  const maxGiftCreditsValue = maxCreditsOf(maxGiftCredits);
   const budget = Math.max(0, Math.floor(Number(dailyBudget) || 0));
   const locks = new Set();
 
   function lockName(kind, value) {
     return `${kind}:${value}`;
+  }
+
+  function exactPerson(cleanNick, person) {
+    const username = clean(person?.username, MAX_NICK);
+    const displayName = clean(person?.displayName, MAX_NICK);
+    if (!username) {
+      return {
+        ok: false,
+        code: "not_found",
+        error: "Nick nao encontrado no IMVU. Confira o nick e tente de novo.",
+      };
+    }
+    const canonicalKey = keyOf(username, MAX_NICK);
+    const strippedKey = keyOf(username.replace(/^Guest_/i, ""), MAX_NICK);
+    const displayKey = displayName ? keyOf(displayName, MAX_NICK) : "";
+    const accepted = new Set(
+      [canonicalKey, strippedKey, displayKey].filter(Boolean)
+    );
+    if (!accepted.has(keyOf(cleanNick, MAX_NICK))) {
+      return {
+        ok: false,
+        code: "not_found",
+        error: "Nick nao encontrado no IMVU. Confira o nick e tente de novo.",
+      };
+    }
+    return { ok: true, username, displayName, canonicalKey };
+  }
+
+  function wishlistItems(list) {
+    const raw = Array.isArray(list?.items) ? list.items : [];
+    return raw
+      .map((item) => {
+        const price = Math.floor(Number(item?.price));
+        return {
+          id: clean(item?.id, MAX_NICK),
+          name: clean(item?.name, 120),
+          price: Number.isFinite(price) ? price : -1,
+          listPrice: Math.floor(Number(item?.listPrice)),
+          image: clean(item?.image, 500),
+          page: clean(item?.page, 500),
+        };
+      })
+      .filter(
+        (item) =>
+          item.id &&
+          item.price > 0 &&
+          item.price <= maxGiftCreditsValue
+      );
+  }
+
+  async function wishlist({ nick } = {}) {
+    const cleanNick = clean(nick, MAX_NICK);
+    if (!cleanNick) {
+      return {
+        ok: false,
+        code: "invalid_nick",
+        error: "Digite um nick valido.",
+      };
+    }
+
+    let person = null;
+    try {
+      person = await withTimeout(resolveNick(cleanNick), 15_000, "resolve");
+    } catch (error) {
+      log.warn?.(`[natal] resolve falhou: ${error?.message || error}`);
+      return {
+        ok: false,
+        code: "lookup_failed",
+        error:
+          "Nao consegui consultar o nick agora. Tente novamente em instantes.",
+      };
+    }
+
+    const exact = exactPerson(cleanNick, person);
+    if (!exact.ok) return exact;
+
+    let list = null;
+    try {
+      list = await withTimeout(
+        getWishlist(exact.username, maxGiftCreditsValue),
+        20_000,
+        "wishlist"
+      );
+    } catch (error) {
+      log.warn?.(`[natal] wishlist falhou: ${error?.message || error}`);
+      return {
+        ok: false,
+        code: "wishlist_unavailable",
+        error:
+          "Nao consegui ler a wishlist agora. Tente novamente em instantes.",
+      };
+    }
+
+    const items = wishlistItems(list);
+    return {
+      ok: true,
+      username: exact.username,
+      displayName: exact.displayName || exact.username,
+      maxCredits: maxGiftCreditsValue,
+      items,
+    };
   }
 
   function already(field) {
@@ -321,7 +450,13 @@ export function createChristmasGift({
     };
   }
 
-  async function claim({ nick, ip = "", clientId = "", fingerprint = "" } = {}) {
+  async function claim({
+    nick,
+    productId = "",
+    ip = "",
+    clientId = "",
+    fingerprint = "",
+  } = {}) {
     const cleanNick = clean(nick, MAX_NICK);
     if (!cleanNick) {
       return {
@@ -396,32 +531,11 @@ export function createChristmasGift({
         };
       }
 
-      const username = clean(person?.username, MAX_NICK);
-      const displayName = clean(person?.displayName, MAX_NICK);
-      if (!username) {
-        return {
-          ok: false,
-          code: "not_found",
-          error: "Nick nao encontrado no IMVU. Confira o nick e tente de novo.",
-        };
-      }
-
-      // A busca do IMVU e fuzzy e o username pode vir como "Guest_nick".
-      // Aceita apenas quando o que foi digitado casa com o username, com o
-      // username sem "Guest_" ou com o display name retornado.
-      const canonicalKey = keyOf(username, MAX_NICK);
-      const strippedKey = keyOf(username.replace(/^Guest_/i, ""), MAX_NICK);
-      const displayKey = displayName ? keyOf(displayName, MAX_NICK) : "";
-      const accepted = new Set(
-        [canonicalKey, strippedKey, displayKey].filter(Boolean)
-      );
-      if (!accepted.has(nickKey)) {
-        return {
-          ok: false,
-          code: "not_found",
-          error: "Nick nao encontrado no IMVU. Confira o nick e tente de novo.",
-        };
-      }
+      const exact = exactPerson(cleanNick, person);
+      if (!exact.ok) return exact;
+      const username = exact.username;
+      const displayName = exact.displayName;
+      const canonicalKey = exact.canonicalKey;
 
       if (canonicalKey !== nickKey) {
         const lateBlock = findBlock(state, {
@@ -433,6 +547,47 @@ export function createChristmasGift({
         });
         if (lateBlock) return already(lateBlock);
       }
+
+      let list = null;
+      try {
+        list = await withTimeout(
+          getWishlist(username, maxGiftCreditsValue),
+          20_000,
+          "wishlist"
+        );
+      } catch (error) {
+        log.warn?.(`[natal] wishlist falhou: ${error?.message || error}`);
+        return {
+          ok: false,
+          code: "wishlist_unavailable",
+          error:
+            "Nao consegui ler a wishlist agora. Tente novamente em instantes.",
+        };
+      }
+
+      const items = wishlistItems(list);
+      if (!items.length) {
+        return {
+          ok: false,
+          code: "wishlist_empty",
+          error: `Essa conta nao tem nenhum presente de ate ${maxGiftCreditsValue} creditos na wishlist. Nao da para enviar.`,
+        };
+      }
+
+      const wantedProduct = clean(productId, MAX_NICK);
+      const product = wantedProduct
+        ? items.find((item) => String(item.id) === wantedProduct)
+        : items[0];
+      if (!product) {
+        return {
+          ok: false,
+          code: "product_not_allowed",
+          error: `Esse presente nao esta na wishlist ou passa do limite de ${maxGiftCreditsValue} creditos.`,
+        };
+      }
+
+      const price = product.price;
+      const productName = product.name || "Presente";
 
       let wallet = null;
       try {
@@ -456,8 +611,8 @@ export function createChristmasGift({
             "O envio de creditos do bot esta bloqueado por 2FA. O dono precisa ajustar.",
         };
       }
-      if (credits < claimAmount) {
-        log.warn?.(`[natal] sem saldo: ${credits} < ${claimAmount}`);
+      if (credits < price) {
+        log.warn?.(`[natal] sem saldo: ${credits} < ${price}`);
         return {
           ok: false,
           code: "no_balance",
@@ -466,7 +621,7 @@ export function createChristmasGift({
         };
       }
 
-      if (budget > 0 && recentTotal(state, cutoff) + claimAmount > budget) {
+      if (budget > 0 && recentTotal(state, cutoff) + price > budget) {
         return {
           ok: false,
           code: "budget",
@@ -484,7 +639,9 @@ export function createChristmasGift({
         ip_key: ipKey,
         client_id: clean(clientId),
         fingerprint: clean(fingerprint),
-        amount: claimAmount,
+        amount: price,
+        product_id: product.id,
+        product_name: productName,
         transaction_id: transactionId,
         status: "pending",
         receipt: "",
@@ -531,9 +688,11 @@ export function createChristmasGift({
       }
 
       try {
-        const result = await giveCredits({
+        const result = await giveGift({
           username,
-          amount: claimAmount,
+          productId: product.id,
+          price,
+          productName,
           transactionId,
         });
 
@@ -553,11 +712,14 @@ export function createChristmasGift({
 
         return {
           ok: true,
-          amount: claimAmount,
+          amount: price,
+          productId: product.id,
+          productName,
+          productImage: product.image,
           username,
           displayName: displayName || username,
           transactionId,
-          message: `Presente enviado! ${claimAmount} creditos foram para ${
+          message: `Presente enviado! ${productName} (${price} creditos) foi para ${
             displayName || username
           }.`,
         };
@@ -617,5 +779,5 @@ export function createChristmasGift({
     claimStore.close?.();
   }
 
-  return { claim, close };
+  return { claim, wishlist, close };
 }
