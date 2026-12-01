@@ -639,6 +639,9 @@ app.get("/api/rooms/:nick", async (req, res) => {
     currentRoomId = "";
   }
   if (!/^\d+-\d+$/.test(currentRoomId)) currentRoomId = "";
+  if (!currentRoomId && cid === botCid && guardianBot.isConnected(AUTO_ROOM_ID)) {
+    currentRoomId = AUTO_ROOM_ID;
+  }
 
   const nowIso = new Date().toISOString();
   if (currentRoomId) {
