@@ -3032,16 +3032,17 @@ body[data-view="look"] .alert-cta {
 
 #btn-instalar-pwa .pwa-install-label {
   pointer-events: none;
+  white-space: nowrap;
+}
+
+#btn-instalar-pwa .pwa-install-label-short {
+  display: none;
 }
 
 @media (max-width: 640px) {
   #btn-instalar-pwa {
     padding: 9px 11px;
-    font-size: 14px;
-  }
-
-  #btn-instalar-pwa .pwa-install-label {
-    display: none;
+    font-size: 12px;
   }
 }
 
@@ -3729,10 +3730,6 @@ body[data-view="look"] .alert-cta {
     min-height: 44px;
     justify-content: center;
     padding: 10px 12px;
-  }
-
-  #btn-instalar-pwa .pwa-install-label {
-    display: none;
   }
 
   main {
@@ -4432,11 +4429,18 @@ body[data-view="look"] .alert-cta {
   }
 
   #btn-instalar-pwa {
-    width: 36px !important;
+    width: auto !important;
     height: 36px !important;
-    min-width: 36px !important;
+    min-width: 0 !important;
     min-height: 36px !important;
-    padding: 0 !important;
+    padding: 0 10px !important;
+    gap: 5px !important;
+    font-size: 10.5px !important;
+    letter-spacing: 0 !important;
+  }
+
+  #btn-instalar-pwa .pwa-install-label {
+    display: inline !important;
   }
 
   .bell-btn {
@@ -4447,8 +4451,14 @@ body[data-view="look"] .alert-cta {
   }
 
   .conn {
-    padding: 5px 7px !important;
+    justify-content: center;
+    gap: 0 !important;
+    padding: 7px !important;
     font-size: 9px !important;
+  }
+
+  #connectionText {
+    display: none !important;
   }
 
   .view-tabs {
@@ -4596,6 +4606,16 @@ body[data-view="look"] .alert-cta {
   }
 }
 
+@media (max-width: 340px) {
+  #btn-instalar-pwa .pwa-install-label-full {
+    display: none;
+  }
+
+  #btn-instalar-pwa .pwa-install-label-short {
+    display: inline;
+  }
+}
+
 @media (max-width: 380px) {
   header .text-\[10px\] {
     display: none !important;
@@ -4603,6 +4623,7 @@ body[data-view="look"] .alert-cta {
 
   header .font-display {
     font-size: 13px !important;
+    white-space: nowrap;
   }
 
   .conn {

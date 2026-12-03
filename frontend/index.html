@@ -102,7 +102,10 @@
           title="Instalar aplicativo"
         >
           <span aria-hidden="true">📲</span>
-          <span class="pwa-install-label">Instalar Aplicativo</span>
+          <span class="pwa-install-label">
+            <span class="pwa-install-label-full">Instalar Aplicativo</span>
+            <span class="pwa-install-label-short">Instalar</span>
+          </span>
         </button>
         <button id="alertsBtn" class="bell-btn" type="button" aria-label="Abrir alertas" title="Alertas">
           <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -1063,7 +1066,30 @@
         if (!installBtn) return;
 
         const ua = navigator.userAgent || '';
+        const INSTALLED_KEY = 'radar:pwa-installed';
         let deferredPrompt = null;
+
+        const wasInstalled = () => {
+          try {
+            return localStorage.getItem(INSTALLED_KEY) === '1';
+          } catch {
+            return false;
+          }
+        };
+        const markInstalled = () => {
+          try {
+            localStorage.setItem(INSTALLED_KEY, '1');
+          } catch {
+            /* modo privado pode bloquear */
+          }
+        };
+        const clearInstalled = () => {
+          try {
+            localStorage.removeItem(INSTALLED_KEY);
+          } catch {
+            /* ignora */
+          }
+        };
 
         const isStandalone = () =>
           window.matchMedia('(display-mode: standalone)').matches ||
@@ -1224,10 +1250,17 @@
           hideInstall();
           return;
         }
-        showInstall();
+
+        // Já instalou neste navegador? Esconde até o navegador confirmar que dá pra instalar de novo.
+        if (wasInstalled() && !isIOS()) {
+          hideInstall();
+        } else {
+          showInstall();
+        }
 
         window.addEventListener('beforeinstallprompt', (event) => {
           event.preventDefault();
+          clearInstalled();
           deferredPrompt = event;
           showInstall();
         });
@@ -1246,6 +1279,7 @@
 
         window.addEventListener('appinstalled', () => {
           deferredPrompt = null;
+          markInstalled();
           hideInstall();
           closeHelp();
         });
