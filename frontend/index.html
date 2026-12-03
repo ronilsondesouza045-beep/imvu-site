@@ -1026,8 +1026,18 @@
         <button id="pwaHelpClose" class="pwa-help-close" type="button" aria-label="Fechar">×</button>
         <div class="eyebrow-sm">Instalar aplicativo</div>
         <h2 id="pwaHelpTitle" class="font-display">Adicionar à tela inicial</h2>
-        <p id="pwaHelpText"></p>
-        <button id="pwaHelpOk" class="btn-primary w-full" type="button">Entendi</button>
+        <p id="pwaHelpText" class="pwa-help-lead"></p>
+        <ol id="pwaHelpSteps" class="pwa-help-steps"></ol>
+        <p id="pwaHelpNote" class="pwa-help-note hidden"></p>
+        <div class="pwa-help-actions">
+          <button id="pwaOpenSafari" class="btn-ghost w-full hidden" type="button">
+            Abrir no Safari
+          </button>
+          <button id="pwaCopyLink" class="btn-ghost w-full hidden" type="button">
+            Copiar link do site
+          </button>
+          <button id="pwaHelpOk" class="btn-primary w-full" type="button">Entendi</button>
+        </div>
       </div>
     </div>
 
@@ -1044,14 +1054,34 @@
       (() => {
         const installBtn = document.getElementById('btn-instalar-pwa');
         const help = document.getElementById('pwaInstallHelp');
+        const helpTitle = document.getElementById('pwaHelpTitle');
         const helpText = document.getElementById('pwaHelpText');
+        const helpSteps = document.getElementById('pwaHelpSteps');
+        const helpNote = document.getElementById('pwaHelpNote');
+        const openSafariBtn = document.getElementById('pwaOpenSafari');
+        const copyLinkBtn = document.getElementById('pwaCopyLink');
         if (!installBtn) return;
 
+        const ua = navigator.userAgent || '';
         let deferredPrompt = null;
 
         const isStandalone = () =>
           window.matchMedia('(display-mode: standalone)').matches ||
           window.navigator.standalone === true;
+
+        const isIOS = () =>
+          /iPad|iPhone|iPod/.test(ua) ||
+          (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+        const isInApp = () =>
+          /FBAN|FBAV|Instagram|Line\/|MicroMessenger|Snapchat|TikTok|musical_ly|WhatsApp|Telegram|WebView|wv\)/i.test(
+            ua
+          );
+
+        const isSafariIOS = () =>
+          isIOS() && !isInApp() && /Safari/i.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS|GSA|Yandex/i.test(ua);
+
+        const isAndroid = () => /Android/i.test(ua);
 
         const showInstall = () => {
           installBtn.style.display = 'inline-flex';
@@ -1060,28 +1090,127 @@
           installBtn.style.display = 'none';
         };
 
-        const isIOS = () =>
-          /iPad|iPhone|iPod/.test(navigator.userAgent) ||
-          (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+        const shareIcon =
+          '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 15V3m0 0L8.5 6.5M12 3l3.5 3.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M7 10H6a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1h-1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
+        const plusSquareIcon =
+          '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3" stroke="currentColor" stroke-width="1.7"/><path d="M12 8.5v7M8.5 12h7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
+        const menuIcon =
+          '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="5" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="19" r="1.6" fill="currentColor"/></svg>';
 
-        const isInApp = () =>
-          /FBAN|FBAV|Instagram|Line\/|MicroMessenger|Snapchat|TikTok|musical_ly|WhatsApp|Telegram|WebView|wv\)/i.test(
-            navigator.userAgent
-          );
+        const setContent = ({ title, text, steps = [], note = '', showSafari = false, showCopy = false }) => {
+          if (helpTitle) helpTitle.textContent = title;
+          if (helpText) helpText.textContent = text;
+          if (helpSteps) {
+            helpSteps.innerHTML = steps
+              .map((step, index) => `<li><span class="pwa-step-num">${index + 1}</span><span>${step}</span></li>`)
+              .join('');
+            helpSteps.classList.toggle('hidden', steps.length === 0);
+          }
+          if (helpNote) {
+            helpNote.textContent = note;
+            helpNote.classList.toggle('hidden', !note);
+          }
+          openSafariBtn?.classList.toggle('hidden', !showSafari);
+          copyLinkBtn?.classList.toggle('hidden', !showCopy);
+        };
 
-        const helpMessage = () => {
-          if (isIOS()) {
-            return 'No iPhone/iPad: toque no botão Compartilhar (quadrado com seta) e escolha "Adicionar à Tela de Início".';
+        const openInSafari = () => {
+          // Truque conhecido para sair do navegador interno de apps no iOS.
+          try {
+            window.location.href = 'x-safari-' + location.href;
+          } catch {
+            /* alguns apps bloqueiam; o botão de copiar link fica como alternativa */
           }
-          if (isInApp()) {
-            return 'Você está no navegador interno de um app. Abra o menu (⋯) e escolha "Abrir no navegador" ou "Abrir no Chrome". Depois toque em "Instalar aplicativo".';
+        };
+
+        const copyLink = async () => {
+          const url = location.href;
+          try {
+            await navigator.clipboard.writeText(url);
+          } catch {
+            const temp = document.createElement('textarea');
+            temp.value = url;
+            temp.setAttribute('readonly', '');
+            temp.style.position = 'fixed';
+            temp.style.opacity = '0';
+            document.body.appendChild(temp);
+            temp.select();
+            document.execCommand('copy');
+            temp.remove();
           }
-          return 'Abra o menu do navegador (⋮) e toque em "Instalar aplicativo" ou "Adicionar à tela inicial". No Chrome, o ícone de instalação também aparece na barra de endereço.';
+          if (copyLinkBtn) {
+            copyLinkBtn.textContent = 'Link copiado!';
+            setTimeout(() => {
+              copyLinkBtn.textContent = 'Copiar link do site';
+            }, 2200);
+          }
         };
 
         const openHelp = () => {
           if (!help) return;
-          if (helpText) helpText.textContent = helpMessage();
+
+          if (isIOS()) {
+            if (isSafariIOS()) {
+              setContent({
+                title: 'Instalar no iPhone',
+                text: 'O Radar não está na App Store — ele vira um app na tela inicial. É rápido:',
+                steps: [
+                  `${shareIcon} Toque em <strong>Compartilhar</strong> na barra do Safari.`,
+                  `${plusSquareIcon} Toque em <strong>Adicionar à Tela de Início</strong>.`,
+                  'Toque em <strong>Adicionar</strong> no canto superior direito.',
+                ],
+                note: 'Pronto: abra pelo ícone do Radar. O app roda em tela cheia e os alertas push funcionam a partir do iOS 16.4.',
+              });
+            } else {
+              setContent({
+                title: 'Instalar no iPhone',
+                text: 'A Apple só permite instalar pelo Safari. Abra este site no Safari e repita o processo:',
+                steps: [
+                  'Toque no menu do app (⋯) e escolha <strong>Abrir no Safari</strong>.',
+                  `${shareIcon} No Safari, toque em <strong>Compartilhar</strong>.`,
+                  `${plusSquareIcon} Toque em <strong>Adicionar à Tela de Início</strong> e confirme.`,
+                ],
+                note: 'Se não abrir, copie o link abaixo e cole no Safari.',
+                showSafari: true,
+                showCopy: true,
+              });
+            }
+          } else if (isInApp()) {
+            setContent({
+              title: 'Abrir no navegador',
+              text: 'Você está no navegador interno de um app. Para instalar, abra o site no navegador de verdade:',
+              steps: [
+                'Toque no menu (⋯) do app.',
+                'Escolha <strong>Abrir no navegador</strong> / <strong>Abrir no Chrome</strong>.',
+                'No navegador, toque em <strong>Instalar aplicativo</strong>.',
+              ],
+              note: 'Se precisar, copie o link abaixo e cole no navegador.',
+              showCopy: true,
+            });
+          } else if (isAndroid()) {
+            setContent({
+              title: 'Instalar no Android',
+              text: 'Instale o Radar como app — sem passar pela Play Store:',
+              steps: [
+                `${menuIcon} Toque no menu do Chrome.`,
+                'Toque em <strong>Instalar aplicativo</strong> (ou “Adicionar à tela inicial”).',
+                'Confirme em <strong>Instalar</strong>.',
+              ],
+              note: 'O ícone do Radar aparece na tela inicial e abre em tela cheia.',
+            });
+          } else {
+            setContent({
+              title: 'Instalar aplicativo',
+              text: 'No computador, o Radar também pode abrir como app:',
+              steps: [
+                'No Chrome ou Edge, procure o ícone de instalação na barra de endereço.',
+                'Ou abra o menu ⋮ e escolha <strong>Instalar aplicativo</strong>.',
+                'Confirme em <strong>Instalar</strong>.',
+              ],
+              note: 'Em outros navegadores, use “Adicionar à tela inicial” no menu.',
+            });
+          }
+
           help.classList.remove('hidden');
           help.setAttribute('aria-hidden', 'false');
         };
@@ -1123,6 +1252,8 @@
 
         document.getElementById('pwaHelpClose')?.addEventListener('click', closeHelp);
         document.getElementById('pwaHelpOk')?.addEventListener('click', closeHelp);
+        openSafariBtn?.addEventListener('click', openInSafari);
+        copyLinkBtn?.addEventListener('click', copyLink);
         help?.addEventListener('click', (event) => {
           if (event.target === help) closeHelp();
         });
