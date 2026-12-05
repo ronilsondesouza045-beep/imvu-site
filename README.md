@@ -5,15 +5,28 @@ Versão web do **IMVU Radar**: qualquer pessoa digita um nick e vê, em tempo re
 ## Online agora
 
 - **Site:** https://ronilsondesouza045-beep.github.io/imvu-site/
-- **Backend (Render):** https://imvu-site-backend.onrender.com
-- **Health:** https://imvu-site-backend.onrender.com/health
-- **Painel Render:** https://dashboard.render.com/web/srv-dc66rngu01pc73bdq7a0
+- **Backend:** a URL fica em `frontend/config.js` (`window.RADAR_BACKEND`); é a fonte da verdade.
 
-O backend roda no Render (plano free) com auto-deploy desligado para evitar restarts e novo login no IMVU. O frontend é publicado no GitHub Pages pelo workflow `.github/workflows/pages.yml` sempre que algo em `frontend/` muda. Para atualizar o site:
+### Onde o backend roda hoje
 
-```powershell
-git push origin main
-```
+O backend roda **nesta máquina Windows** e é exposto por um **Cloudflare Quick Tunnel** (HTTPS/WSS).
+Motivo: o IMVU bloqueia a saída do Fly.io (TCP 443 dá timeout) e os serviços do Render estão suspensos
+por billing. A internet da máquina alcança o IMVU normalmente.
+
+O supervisor `scripts/run-local.ps1` roda pela tarefa agendada **IMVURadarLocal** no logon e:
+
+1. mantém `node server.js` vivo na porta `8080` (uma única instância);
+2. sobe o `cloudflared tunnel --url http://localhost:8080`;
+3. quando o túnel muda de URL, grava em `frontend/config.js`, faz commit e push;
+4. o GitHub Pages republica sozinho pelo workflow `.github/workflows/pages.yml`.
+
+O `keepalive` do GitHub Actions lê a URL de `frontend/config.js` e pinga `/health`.
+
+Regras operacionais:
+
+- a máquina precisa ficar ligada e com o usuário logado (a tarefa é por logon);
+- se reiniciar, o túnel muda de URL e o supervisor atualiza o `config.js` sozinho;
+- para parar tudo: `Stop-ScheduledTask -TaskName IMVURadarLocal`.
 
 O backend foi escrito em Node.js replicando o que o app Android (Kotlin) já faz:
 
