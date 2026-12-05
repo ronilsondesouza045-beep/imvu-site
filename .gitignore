@@ -11,3 +11,4 @@ backend/.env*
 cookies.json
 backend/bin/
 backend/data/
+logs/

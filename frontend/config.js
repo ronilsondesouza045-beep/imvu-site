@@ -5,5 +5,5 @@
 // publica do backend abaixo, sem barra no final.
 //
 // Exemplo:
-// window.RADAR_BACKEND = "https://ralph-circus-bird-minister.trycloudflare.com";
+// window.RADAR_BACKEND = "https://seu-backend.exemplo.com";
 window.RADAR_BACKEND = "https://ralph-circus-bird-minister.trycloudflare.com";
