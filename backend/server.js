@@ -11,6 +11,7 @@ import { RadarTracker } from "./src/tracker.js";
 import { safeNick } from "./src/imvu.js";
 import { pushAvailable, pushPublicKey } from "./src/push.js";
 import { guardianBot } from "./src/guardianBot.js";
+import { listSpeakers, speakerCount } from "./src/speakerLog.js";
 import { initDetective } from "./src/detective.js";
 import { initGuardianCommands } from "./src/guardianCommands.js";
 import {
@@ -520,6 +521,23 @@ app.get("/api/bot/status", (req, res) => {
   res.json({ ok: true, visible: Boolean(status), status });
 });
 
+// Quem falou com o Guardiao na sala (gravado em guardiao_falantes).
+app.get("/api/bot/speakers", (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const roomId = String(req.query.roomId || "").trim();
+  if (!/^\d+-\d+$/.test(roomId)) {
+    res.status(400).json({ ok: false, error: "roomId invalido. Use o formato 123456-1." });
+    return;
+  }
+  const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 100));
+  res.json({
+    ok: true,
+    roomId,
+    total: speakerCount(roomId),
+    speakers: listSpeakers(roomId, limit),
+  });
+});
+
 /**
  * Localizacao on-demand para clientes REST. O caminho real do site e o
  * WebSocket `watch`, que tambem usa o Tier 0. Aqui o cache responde na hora;
@@ -934,6 +952,17 @@ app.post("/api/bot/join", async (req, res) => {
 });
 
 app.post("/api/bot/leave", async (req, res) => {
+  // O Guardiao fica fixo na sala. Saida so com token de admin no .env.
+  const adminToken = String(process.env.BOT_ADMIN_TOKEN || "").trim();
+  const provided = String(req.get("x-admin-token") || "").trim();
+  if (!adminToken || provided !== adminToken) {
+    res.status(403).json({
+      ok: false,
+      error: "O Guardião está fixo na sala. Saída desativada.",
+    });
+    return;
+  }
+
   const roomId = String(req.body?.roomId || "").trim();
   const clientId = readClientId(req.body?.clientId);
   if (!/^\d+-\d+$/.test(roomId)) {

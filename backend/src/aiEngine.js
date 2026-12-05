@@ -1,4 +1,8 @@
 import "dotenv/config";
+import dotenv from "dotenv";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import axios from "axios";
 import OpenAI from "openai";
 import { RADAR_STOPWORDS } from "./commandRouter.js";
@@ -156,6 +160,30 @@ const FOFOCA_MAX_TOKENS = 2_048;
 const FOFOCA_REASONING_BUDGET = 512;
 const TAVILY_URL = "https://api.tavily.com/search";
 const TAVILY_CACHE_TTL = 5 * 60_000;
+
+// O .env e a fonte da verdade para a IA. Variaveis globais antigas do Windows
+// (ex.: NVIDIA_API_KEY de outra conta) nao devem sobrescrever o arquivo.
+// Isso afeta apenas as chaves da IA; o resto do ambiente fica intacto.
+try {
+  const envPath = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    "..",
+    ".env"
+  );
+  const parsed = dotenv.parse(fs.readFileSync(envPath));
+  for (const key of [
+    "NVIDIA_API_KEY",
+    "NVIDIA_MODEL",
+    "TAVILY_API_KEY",
+    "NVIDIA_TIMEOUT_MS",
+    "NVIDIA_MIN_INTERVAL_MS",
+  ]) {
+    const value = String(parsed[key] ?? "").trim();
+    if (value) process.env[key] = value;
+  }
+} catch {
+  /* .env opcional em producao */
+}
 
 const apiKey = String(process.env.NVIDIA_API_KEY || "").trim();
 const configuredModel = String(process.env.NVIDIA_MODEL || "").trim();
@@ -463,9 +491,37 @@ function sanitizeReply(value) {
 }
 
 function pediuPesquisa(texto) {
-  return /\b(pesquise|pesquisar|procure|busque|promo[cç][aã]o|promo[cç][oõ]es|pre[cç]o|not[ií]cia|not[ií]cias|o que est[aá] acontecendo|internet|tavily)\b/i.test(
-    String(texto || "")
-  );
+  const t = String(texto || "");
+  if (
+    /\b(pesquise|pesquisar|procure|busque|promo[cç][aã]o|promo[cç][oõ]es|pre[cç]o|not[ií]cia|not[ií]cias|o que est[aá] acontecendo|internet|tavily)\b/i.test(
+      t
+    )
+  ) {
+    return true;
+  }
+
+  // Conversa casual nao precisa de busca.
+  if (
+    /^(oi|ol[aá]|hey|salve|bom dia|boa tarde|boa noite|tudo bem|como voc[eê] (est[aá]|vai)|quem [eé] voc[eê])\b/i.test(
+      t.trim()
+    )
+  ) {
+    return false;
+  }
+
+  // Perguntas factuais ("quem/qual/quando/onde/quanto/como/por que") e
+  // assuntos que mudam rapido merecem contexto da internet, tipo ChatGPT.
+  const perguntaFactual =
+    /\?/.test(t) &&
+    /\b(quem|qual|quais|quando|onde|quanto|quantos|quantas|como|por\s*que|porque|o\s+que|que\s+horas|que\s+dia)\b/i.test(
+      t
+    );
+  const assuntoAtual =
+    /\b(hoje|agora|atual|atualmente|[uú]ltim[oa]s?|not[ií]cia|not[ií]cias|resultado|placar|jogo|elei[cç][aã]o|presidente|governo|pre[cç]o|cota[cç][aã]o|d[oó]lar|euro|bitcoin|clima|temperatura|estreia|lan[cç]amento)\b/i.test(
+      t
+    );
+
+  return perguntaFactual || assuntoAtual;
 }
 
 const BOT_NAME_TOKENS = [

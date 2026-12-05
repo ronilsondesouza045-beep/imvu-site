@@ -20,6 +20,7 @@ import {
   listGuardianRooms,
 } from "./subscriptions.js";
 import { parseRecentRoomsEnvelope } from "./imvu.js";
+import { recordSpeaker } from "./speakerLog.js";
 
 /**
  * Guardião de Sala multi-sala.
@@ -1402,8 +1403,28 @@ class GuardianBot {
         ""
     );
 
+    // Grava o nome de quem fala com o bot (mensagem dirigida ou comando).
+    const addressed = this.isAddressed(text);
+    const command = text.startsWith("!");
+    if (addressed || command) {
+      try {
+        recordSpeaker({
+          cid: userId,
+          nick: authorName,
+          roomId,
+          roomName: state.roomName || "",
+          text,
+          addressed,
+        });
+      } catch (error) {
+        console.warn(
+          `[guardian] falha ao gravar falante: ${error?.message || error}`
+        );
+      }
+    }
+
     // Comandos (!) são roteados aqui e nunca vão para a IA.
-    if (text.startsWith("!")) {
+    if (command) {
       if (typeof this.onCommand !== "function") return;
       try {
         const resposta = await this.onCommand({
@@ -1423,7 +1444,7 @@ class GuardianBot {
       return;
     }
 
-    if (!this.isAddressed(text)) return;
+    if (!addressed) return;
 
     // Isola memória e cooldown por sala + usuário para não misturar conversas.
     const userKey = `${roomId}:${userId}`;

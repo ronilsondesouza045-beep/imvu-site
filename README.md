@@ -28,6 +28,13 @@ Regras operacionais:
 - se reiniciar, o túnel muda de URL e o supervisor atualiza o `config.js` sozinho;
 - para parar tudo: `Stop-ScheduledTask -TaskName IMVURadarLocal`.
 
+### Guardião (IA)
+
+- Cérebro: NVIDIA NIM (`NVIDIA_MODEL`) + busca na internet (Tavily).
+- `.env` é a fonte da verdade para `NVIDIA_API_KEY`, `NVIDIA_MODEL` e `TAVILY_API_KEY`; variáveis globais antigas do Windows não sobrescrevem.
+- Quem fala com o bot é gravado em `guardiao_falantes` e consultável em `GET /api/bot/speakers?roomId=123456-1`.
+- O bot fica fixo na sala: `POST /api/bot/leave` responde **403**. Para liberar, defina `BOT_ADMIN_TOKEN` no `.env` e envie o header `x-admin-token`.
+
 O backend foi escrito em Node.js replicando o que o app Android (Kotlin) já faz:
 
 - login na API do IMVU → `sauce` + `cid` + `session_id`

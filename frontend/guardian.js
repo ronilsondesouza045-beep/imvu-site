@@ -243,7 +243,7 @@
       setStatus("online", "Na sala");
       els.empty?.classList.add("hidden");
       els.content?.classList.remove("hidden");
-      els.disconnectBtn?.classList.remove("hidden");
+      els.disconnectBtn?.classList.add("hidden");
       renderDetails(status);
       showError(status.lastError || combinedWarning || "");
       return;
