@@ -30,7 +30,18 @@ function Log($msg) {
 }
 
 function Test-Port([int]$p) {
-    return [bool](Get-NetTCPConnection -State Listen -LocalPort $p -ErrorAction SilentlyContinue)
+    # Get-NetTCPConnection falha em algumas sessoes; TcpClient e confiavel.
+    $c = New-Object System.Net.Sockets.TcpClient
+    try {
+        $iar = $c.BeginConnect('127.0.0.1', $p, $null, $null)
+        if ($iar.AsyncWaitHandle.WaitOne(800)) { $c.EndConnect($iar); return $true }
+        return $false
+    } catch { return $false } finally { $c.Close() }
+}
+
+function Get-BackendProcesses {
+    return @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -match 'server\.js' })
 }
 
 function Start-Backend {
@@ -111,10 +122,26 @@ function Start-Tunnel {
 
 $script:currentUrl = $null
 $tunnelProc = $null
+$backendMissingSince = $null
 
 while ($true) {
-    if (-not (Test-Port $port)) {
-        Start-Backend | Out-Null
+    $portUp  = Test-Port $port
+    $procs   = @(Get-BackendProcesses)
+
+    if (-not $portUp) {
+        if ($procs.Count -eq 0) {
+            Start-Backend | Out-Null
+            $backendMissingSince = $null
+        } else {
+            if ($null -eq $backendMissingSince) { $backendMissingSince = Get-Date }
+            elseif (((Get-Date) - $backendMissingSince).TotalSeconds -gt 120) {
+                Log 'backend sem porta ha 2min; reiniciando'
+                $procs | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+                $backendMissingSince = $null
+            }
+        }
+    } else {
+        $backendMissingSince = $null
     }
 
     if ($null -eq $tunnelProc -or $tunnelProc.HasExited) {
