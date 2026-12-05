@@ -1,5 +1,6 @@
 import WebSocket from "ws";
 import { WS_URL, UA } from "./imvu.js";
+import { getWsAgent } from "./proxy.js";
 
 const b64 = (value) => Buffer.from(String(value ?? ""), "utf8").toString("base64");
 const b64d = (value) => {
@@ -244,6 +245,7 @@ export class ImqClient {
         headers,
         handshakeTimeout: 20_000,
         perMessageDeflate: false,
+        agent: getWsAgent(this.wsUrl),
       });
     } catch (error) {
       this.connecting = false;

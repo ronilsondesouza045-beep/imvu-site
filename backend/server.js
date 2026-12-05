@@ -1,4 +1,5 @@
 import "dotenv/config";
+import "./src/proxy.js";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +13,7 @@ import { safeNick } from "./src/imvu.js";
 import { pushAvailable, pushPublicKey } from "./src/push.js";
 import { guardianBot } from "./src/guardianBot.js";
 import { listSpeakers, speakerCount } from "./src/speakerLog.js";
+import { proxyStatus } from "./src/proxy.js";
 import { initDetective } from "./src/detective.js";
 import { initGuardianCommands } from "./src/guardianCommands.js";
 import {
@@ -191,6 +193,7 @@ app.get("/health", (_req, res) => {
     version: VERSION,
     uptime: Math.round(process.uptime()),
     siteUrl: SITE_URL,
+    proxy: proxyStatus(),
     ...tracker.stats(),
     telegram: telegram.stats(),
     cinema: cinema.stats(),

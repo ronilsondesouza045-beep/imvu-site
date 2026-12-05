@@ -35,6 +35,13 @@ Regras operacionais:
 - Quem fala com o bot é gravado em `guardiao_falantes` e consultável em `GET /api/bot/speakers?roomId=123456-1`.
 - O bot fica fixo na sala: `POST /api/bot/leave` responde **403**. Para liberar, defina `BOT_ADMIN_TOKEN` no `.env` e envie o header `x-admin-token`.
 
+### IP / proxy (anti-ban)
+
+- `IMVU_PROXY` no `backend/.env` roteia **só o IMVU** (REST + WebSocket/IMQ); NVIDIA, Tavily e o resto da internet continuam saindo direto.
+- Use **proxy residencial com sessão fixa (sticky)**, um IP por conta. IP de datacenter ou rotação a cada request aumenta muito o risco de ban.
+- `GET /health` mostra o campo `proxy` para confirmar que está ativo.
+- O proxy muda o IP, não o comportamento: mantenha o mesmo user-agent, não logue a mesma conta de casa e do proxy ao mesmo tempo e não aumente o ritmo de mensagens.
+
 O backend foi escrito em Node.js replicando o que o app Android (Kotlin) já faz:
 
 - login na API do IMVU → `sauce` + `cid` + `session_id`

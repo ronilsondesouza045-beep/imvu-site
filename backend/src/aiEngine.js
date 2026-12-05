@@ -517,7 +517,7 @@ function pediuPesquisa(texto) {
       t
     );
   const assuntoAtual =
-    /\b(hoje|agora|atual|atualmente|[uú]ltim[oa]s?|not[ií]cia|not[ií]cias|resultado|placar|jogo|elei[cç][aã]o|presidente|governo|pre[cç]o|cota[cç][aã]o|d[oó]lar|euro|bitcoin|clima|temperatura|estreia|lan[cç]amento)\b/i.test(
+    /\b(atual|atualmente|[uú]ltim[oa]s?|not[ií]cia|not[ií]cias|resultado|placar|jogo|elei[cç][aã]o|presidente|governo|pre[cç]o|cota[cç][aã]o|d[oó]lar|euro|bitcoin|clima|temperatura|estreia|lan[cç]amento)\b/i.test(
       t
     );
 
