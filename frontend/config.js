@@ -6,4 +6,4 @@
 //
 // Exemplo:
 // window.RADAR_BACKEND = "https://seu-backend.exemplo.com";
-window.RADAR_BACKEND = "https://entirely-reached-pal-complexity.trycloudflare.com";
+window.RADAR_BACKEND = "https://champagne-birthday-encoding-double.trycloudflare.com";
