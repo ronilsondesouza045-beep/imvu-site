@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { Client } from "@imvu/client";
+import { Client, User } from "@imvu/client";
 import { Bot } from "@imvu/bot";
 import {
   gerarResposta,
@@ -100,6 +100,59 @@ function patchParticipantJoin(client) {
   };
 
   patchedClients.add(client);
+}
+
+// Mensagens em que o IMQ/servidor recusa a fala porque a sessão de chat
+// morreu por baixo (participante removido, cookie velho, socket reautenticado).
+const DEAD_SESSION_RE =
+  /not_allowed_to_perform_operation|not authenticated|not authorized|chat session is closed|participant.*(?:not found|missing|invalid)/i;
+
+export function isDeadSessionError(message) {
+  return DEAD_SESSION_RE.test(String(message || ""));
+}
+
+// O @imvu/bot resolve o autor de CADA mensagem via REST antes de emitir
+// `message`. Se esse GET falhar (rede/oscilação), a mensagem é descartada e o
+// Guardião nem fica sabendo que alguém falou com ele. Este patch mantém o chat
+// vivo: usa o participante da sala ou um User mínimo quando o perfil não vier.
+const patchedUserFetch = new WeakSet();
+
+export function patchUserFetch(client, bot) {
+  if (!client?.users || patchedUserFetch.has(client)) return;
+  const originalFetch = client.users.fetch.bind(client.users);
+
+  client.users.fetch = async function patchedFetch(id, options) {
+    const key = String(id || "");
+    try {
+      return await originalFetch(id, options);
+    } catch (error) {
+      const cached = client.users.resolve(key);
+      if (cached) return cached;
+
+      for (const room of bot?.rooms?.values?.() || []) {
+        const participant = room.participant?.(key);
+        if (!participant) continue;
+        const source = participant.user;
+        const user = new User(client);
+        user._id = key;
+        user.username = String(source?.username || "");
+        user.displayName = String(source?.displayName || "");
+        return user;
+      }
+
+      // Uma segunda chance para falhas passageiras de rede.
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        return await originalFetch(id, options);
+      } catch {
+        const user = new User(client);
+        user._id = key;
+        return user;
+      }
+    }
+  };
+
+  patchedUserFetch.add(client);
 }
 
 class GuardianBot {
@@ -347,6 +400,7 @@ class GuardianBot {
               keepAliveInterval: 45_000,
             },
           });
+          patchUserFetch(client, bot);
           this.attachBot(bot);
 
           this.client = client;
@@ -1759,10 +1813,31 @@ class GuardianBot {
     return botRoom
       .say(message)
       .then(() => true)
-      .catch((error) => {
+      .catch(async (error) => {
         const state = this.rooms.get(id);
-        if (state) state.lastError = `Falha ao enviar no chat: ${error?.message || error}`;
+        const detail = error?.message || String(error);
+        if (state) state.lastError = `Falha ao enviar no chat: ${detail}`;
         console.warn(`[guardian] ${this.rooms.get(id)?.lastError || error}`);
+
+        // Sessão "aberta" mas sem permissão de fala = participante perdido no
+        // servidor (keepalive falhou) ou IMQ reautenticado. Reentra e tenta 1x.
+        if (isDeadSessionError(detail) && (await this.forceRejoin(id))) {
+          const fresh = this.bot?.rooms.get(id);
+          if (fresh && !fresh.session.closed) {
+            try {
+              await fresh.say(message);
+              if (state) state.lastError = "";
+              return true;
+            } catch (retryError) {
+              if (state) {
+                state.lastError = `Falha ao enviar no chat: ${
+                  retryError?.message || retryError
+                }`;
+              }
+              console.warn(`[guardian] ${state?.lastError || retryError}`);
+            }
+          }
+        }
         return false;
       });
   }
@@ -1838,6 +1913,32 @@ class GuardianBot {
 
   clearAllRejoins() {
     for (const roomId of this.rooms.keys()) this.clearRejoin(roomId);
+  }
+
+  /**
+   * Reentrada forçada quando o servidor recusa a fala mas o ChatSession local
+   * ainda parece aberto. Fecha a sessão antiga, entra de novo e devolve se a
+   * sala está utilizável. Tem cooldown para não virar loop em sala restrita.
+   */
+  async forceRejoin(roomId) {
+    const id = String(roomId || "");
+    const state = this.rooms.get(id);
+    if (!state?.armed || this.stopping) return false;
+    if (this.joiningRooms.has(id)) return false;
+    if (Date.now() - Number(state.lastForceRejoinAt || 0) < 15_000) {
+      return false;
+    }
+    state.lastForceRejoinAt = Date.now();
+    try {
+      await this.bot?.leave(id).catch(() => {});
+      this.clearRejoin(id);
+      await this.join(id, { modo: "guardiao", rejoin: true });
+      return true;
+    } catch (error) {
+      state.lastError = error?.message || String(error);
+      this.scheduleRejoin(id);
+      return false;
+    }
   }
 
   scheduleRejoin(roomId) {

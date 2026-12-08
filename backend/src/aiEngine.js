@@ -144,18 +144,34 @@ const INSTAGRAM_GENERIC = new Set([
 ]);
 
 const DEFAULT_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b";
+// Chat de sala não pode esperar 90s: o usuário desiste e o bot parece morto.
+// 30s para a tentativa com raciocínio e 15s para a resposta rápida sem thinking.
 const REQUEST_TIMEOUT_MS = Math.max(
-  15_000,
-  Number(process.env.NVIDIA_TIMEOUT_MS) || 90_000
+  10_000,
+  Number(process.env.NVIDIA_TIMEOUT_MS) || 30_000
 );
-const MAX_TRANSIENT_ATTEMPTS = 2;
+const FAST_TIMEOUT_MS = Math.max(
+  8_000,
+  Number(process.env.NVIDIA_FAST_TIMEOUT_MS) || 15_000
+);
+const MAX_TRANSIENT_ATTEMPTS = 1;
 const AI_MIN_INTERVAL_MS = Math.max(
   2_000,
   Number(process.env.NVIDIA_MIN_INTERVAL_MS) || 4_500
 );
 const MAX_HISTORY_MESSAGES = 10; // 5 interações (user + assistant)
-const MAX_RESPONSE_TOKENS = 8_192;
-const REASONING_BUDGET = 2_048;
+const MAX_RESPONSE_TOKENS = 1_024;
+const REASONING_BUDGET = 512;
+// Quando a NVIDIA cai, o bot responde algo curto em vez de ficar mudo.
+// O circuito abre por 45s para não pendurar cada mensagem em um timeout.
+const AI_DOWN_COOLDOWN_MS = 45_000;
+const FALLBACK_LINES = [
+  "Deu um branco aqui 😅 me chama de novo em instantes?",
+  "Minha cabeça travou agora 😵‍💫 tenta de novo daqui a pouco?",
+  "Opa, me perdi no meio da frase 😅 repete pra mim?",
+];
+let aiDownUntil = 0;
+let fallbackIndex = 0;
 const FOFOCA_MAX_TOKENS = 2_048;
 const FOFOCA_REASONING_BUDGET = 512;
 const TAVILY_URL = "https://api.tavily.com/search";
@@ -473,12 +489,12 @@ function sanitizeReply(value) {
   if (!text) return "";
 
   const sentences = text.match(/[^.!?]+[.!?]+(?:["')\]]+)?/g);
-  if (sentences && sentences.length > 3) {
-    text = sentences.slice(0, 3).join(" ").trim();
+  if (sentences && sentences.length > 4) {
+    text = sentences.slice(0, 4).join(" ").trim();
   }
 
-  if (text.length > 300) {
-    const cut = text.slice(0, 300);
+  if (text.length > 360) {
+    const cut = text.slice(0, 360);
     const lastStop = Math.max(
       cut.lastIndexOf(". "),
       cut.lastIndexOf("! "),
@@ -488,6 +504,12 @@ function sanitizeReply(value) {
   }
 
   return text.replace(/\s+/g, " ").trim();
+}
+
+function respostaFallbackRapida() {
+  const text = FALLBACK_LINES[fallbackIndex % FALLBACK_LINES.length];
+  fallbackIndex += 1;
+  return text;
 }
 
 function pediuPesquisa(texto) {
@@ -1068,6 +1090,13 @@ export async function gerarResposta(
     return "";
   }
 
+  // Circuito aberto: a NVIDIA falhou há pouco. Responde algo curto agora
+  // em vez de deixar cada pessoa esperando um timeout de 30s.
+  if (Date.now() < aiDownUntil) {
+    if (alvoSocial) return fallbackSocial();
+    return respostaFallbackRapida();
+  }
+
   const history = getHistorico(userKey);
   const explicitSearch = pediuPesquisa(texto);
   const systemInstruction = buildSystemPrompt(
@@ -1097,7 +1126,24 @@ export async function gerarResposta(
   ];
 
   try {
-    const rawReply = await sendWithRetry(() => gerarStreamNvidia(messages));
+    let rawReply = "";
+    try {
+      rawReply = await sendWithRetry(() => gerarStreamNvidia(messages));
+    } catch (error) {
+      const reason = error?.message || String(error);
+      if (/\b429\b|quota|resource exhausted|rate limit/i.test(reason)) {
+        throw error;
+      }
+      // O Nemotron às vezes gasta o timeout inteiro pensando. Uma segunda
+      // passada sem thinking responde em poucos segundos e salva o chat.
+      console.warn(
+        `[ai] NVIDIA lenta/falhou (${reason.slice(0, 120)}); tentando resposta rapida sem thinking.`
+      );
+      rawReply = await withTimeout(
+        gerarStreamNvidia(messages, { thinking: false }),
+        FAST_TIMEOUT_MS
+      );
+    }
     const reply = sanitizeReply(rawReply);
     if (!reply) throw new Error("NVIDIA retornou resposta vazia");
 
@@ -1114,20 +1160,23 @@ export async function gerarResposta(
       finalReply = `${base}${sufixo}`;
     }
 
+    aiDownUntil = 0;
     salvarHistorico(userKey, texto, finalReply);
     return finalReply;
   } catch (error) {
     const message = error?.message || String(error);
+    aiDownUntil = Date.now() + AI_DOWN_COOLDOWN_MS;
 
     if (/\b429\b|quota|resource exhausted|rate limit/i.test(message)) {
       console.warn(`[ai] quota/limite da NVIDIA atingido: ${message.slice(0, 180)}`);
       if (alvoSocial) return fallbackSocial();
-      throw new Error(`NVIDIA sem quota no momento: ${message}`);
+      return respostaFallbackRapida();
     }
 
     console.warn(`[ai] NVIDIA falhou (${aiModelName()}): ${message}`);
     if (alvoSocial) return fallbackSocial();
-    throw error;
+    // Nunca deixa a pessoa sem resposta por causa da IA.
+    return respostaFallbackRapida();
   }
 }
 
