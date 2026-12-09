@@ -1208,9 +1208,19 @@ class GuardianBot {
         });
         this.pushEvent(roomId, "resume", `🔄 Sala ${roomId} retomada apos restart`);
       } catch (error) {
+        const message = error?.message || String(error);
+        if (/not authorized for request/i.test(message)) {
+          // Sala deletada, privada ou bot removido: retentar a cada restart so
+          // polui o log e mente no status. O cliente reativa pela pagina.
+          clearGuardianRoom(roomId);
+          console.warn(
+            `[guardian] sala ${roomId} recusou o bot (${message}); estado removido.`
+          );
+          continue;
+        }
         this.setRoomError(roomId, error);
         console.warn(
-          `[guardian] nao consegui retomar ${roomId}: ${error?.message || error}`
+          `[guardian] nao consegui retomar ${roomId}: ${message}`
         );
       }
     }

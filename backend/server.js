@@ -204,7 +204,7 @@ app.get("/health", (_req, res) => {
       id: AUTO_ROOM_ID,
       connected: guardianBot.isConnected(AUTO_ROOM_ID),
       armed: Boolean(guardianBot.rooms.get(AUTO_ROOM_ID)?.armed),
-      lastError: guardianBot.lastError,
+      lastError: guardianBot.rooms.get(AUTO_ROOM_ID)?.lastError || "",
     },
     roomIndex: roomIndex.stats(),
     crawler: crawler.stats(),

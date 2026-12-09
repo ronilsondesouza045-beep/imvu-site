@@ -482,6 +482,11 @@ function sanitizeReply(value) {
   let text = String(value || "")
     .replace(/\s+/g, " ")
     .trim()
+    // O chat do IMVU e texto puro: markdown apareceria como asterisco/backtick.
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/(^|\s)\*([^*]+)\*(?=\s|$)/g, "$1$2")
+    .replace(/`([^`]+)`/g, "$1")
     .replace(/^guardi[aã]o:\s*/i, "")
     .replace(/^["'“”]+|["'“”]+$/g, "")
     .trim();
