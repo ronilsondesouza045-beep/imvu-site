@@ -540,7 +540,7 @@
             <img
               class="christmas-art"
               src="./assets/natal-2027.webp"
-              alt="Três amigas em um café de inverno — Natal de 2027 no IMVU: escolha um presente de até 600 créditos da sua wishlist"
+              alt="Três amigas em um café de inverno — Natal de 2027 no IMVU: receba 200 créditos direto na sua conta"
               width="1254"
               height="1254"
               loading="lazy"
@@ -551,16 +551,16 @@
 
           <div class="christmas-panel">
             <span class="christmas-eyebrow">Natal de 2027 · IMVU</span>
-            <h1 id="natalTitle" class="font-display christmas-title">Escolha seu presente</h1>
+            <h1 id="natalTitle" class="font-display christmas-title">Receba seus créditos</h1>
             <p class="christmas-lead">
-              Digite seu nick e escolha <strong>1 presente de até 600 créditos</strong> da sua
-              wishlist. O bot compra e envia direto para a sua conta do IMVU.
+              Digite seu nick e receba <strong>200 créditos</strong> direto na sua conta do IMVU.
+              O bot envia na hora, sem wishlist e sem presente.
             </p>
 
-            <div class="christmas-amount" aria-label="Limite do presente">
+            <div class="christmas-amount" aria-label="Valor do presente">
               <span class="christmas-amount-coin">CR</span>
-              <span class="christmas-amount-value">600</span>
-              <span class="christmas-amount-label">créditos · wishlist</span>
+              <span class="christmas-amount-value">200</span>
+              <span class="christmas-amount-label">créditos · direto na conta</span>
             </div>
 
             <form id="natalForm" class="christmas-form" novalidate>
@@ -574,22 +574,14 @@
                 autocapitalize="off"
                 spellcheck="false"
                 maxlength="64"
-                aria-label="Nick do IMVU para receber o presente"
+                aria-label="Nick do IMVU para receber os créditos"
               />
-              <button id="natalBtn" class="christmas-btn" type="submit" disabled>Escolha um presente</button>
+              <button id="natalBtn" class="christmas-btn" type="submit" disabled>Receber 200 créditos</button>
             </form>
-
-            <div id="natalWishlistWrap" class="christmas-wishlist-wrap hidden">
-              <div class="christmas-wishlist-head">
-                <strong id="natalWishlistTitle">Wishlist</strong>
-                <span id="natalWishlistMeta">Escolha 1 presente de até 600 créditos</span>
-              </div>
-              <div id="natalWishlist" class="christmas-wishlist" role="list"></div>
-            </div>
 
             <div id="natalStatus" class="christmas-status hidden" role="status" aria-live="polite">
               <span class="christmas-spinner" aria-hidden="true"></span>
-              <span id="natalStatusText">Enviando seu presente...</span>
+              <span id="natalStatusText">Enviando seus créditos...</span>
             </div>
 
             <div id="natalError" class="christmas-error hidden" role="alert"></div>
@@ -597,16 +589,15 @@
             <div id="natalSuccess" class="christmas-success hidden" role="status" aria-live="polite">
               <span class="christmas-success-icon" aria-hidden="true">✓</span>
               <div class="christmas-success-copy">
-                <strong id="natalSuccessText">Presente enviado!</strong>
+                <strong id="natalSuccessText">Créditos enviados!</strong>
                 <span id="natalSuccessCode" class="christmas-code"></span>
               </div>
             </div>
 
             <p class="christmas-note">
-              O bot só envia um item que já esteja na wishlist da conta e que custe até 600 créditos.
-              Se não houver nenhum item elegível, o envio é bloqueado. 1 resgate por nick a cada
-              24h; outras pessoas na mesma rede ou navegador podem resgatar normalmente. O IMVU
-              pode aplicar limites. Sujeito à disponibilidade de saldo.
+              O bot envia 200 créditos direto para a conta do nick informado. 1 resgate por nick a
+              cada 24h; outras pessoas na mesma rede ou navegador podem resgatar normalmente. O
+              IMVU pode aplicar limites. Sujeito à disponibilidade de saldo.
             </p>
           </div>
         </section>
@@ -622,8 +613,8 @@
           <div class="christmas-rule">
             <span class="christmas-rule-number">02</span>
             <div>
-              <strong>Escolha um presente</strong>
-              <p>A conta precisa ter um item de até 600 créditos na wishlist. O bot compra e envia.</p>
+              <strong>Receba 200 créditos</strong>
+              <p>O bot transfere os créditos direto para a conta do nick. Sem wishlist e sem item.</p>
             </div>
           </div>
           <div class="christmas-rule">
@@ -820,13 +811,13 @@
 
             <h3>9. Créditos e presente de Natal</h3>
             <p>
-              O presente é um item da wishlist da conta, de até 600 créditos, comprado
-              e enviado pelo bot quando houver saldo pago. A conta precisa ter o item
-              na wishlist; sem item elegível, não há envio. O IMVU pode aplicar
-              limites ou recusar o envio. Não há garantia de recebimento e não
-              cobramos por isso. Tentativas de burlar o limite de 24 horas, usar
-              contas múltiplas, automação ou fraude podem ser bloqueadas. O presente
-              não é uma promessa de pagamento, investimento ou direito adquirido.
+              O presente são 200 créditos enviados direto pelo bot para a conta do
+              nick informado, quando houver saldo pago. Não há wishlist nem compra de
+              item. O IMVU pode aplicar limites ou recusar o envio. Não há garantia de
+              recebimento e não cobramos por isso. Tentativas de burlar o limite de 24
+              horas, usar contas múltiplas, automação ou fraude podem ser bloqueadas. O
+              presente não é uma promessa de pagamento, investimento ou direito
+              adquirido.
             </p>
 
             <h3>10. Propriedade intelectual</h3>

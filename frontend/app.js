@@ -165,10 +165,6 @@
     natalBtn: $("#natalBtn"),
     natalStatus: $("#natalStatus"),
     natalStatusText: $("#natalStatusText"),
-    natalWishlistWrap: $("#natalWishlistWrap"),
-    natalWishlist: $("#natalWishlist"),
-    natalWishlistTitle: $("#natalWishlistTitle"),
-    natalWishlistMeta: $("#natalWishlistMeta"),
     natalError: $("#natalError"),
     natalSuccess: $("#natalSuccess"),
     natalSuccessText: $("#natalSuccessText"),
@@ -3017,15 +3013,10 @@
     els.lookInput.value = savedLookNick;
   }
 
-  // ---------------- presente de Natal ----------------
+  // ---------------- créditos de Natal ----------------
 
   const natalState = {
     busy: false,
-    wishlist: null,
-    wishlistNick: "",
-    selected: "",
-    lookupId: 0,
-    lookupTimer: null,
   };
 
   function getNatalFingerprint() {
@@ -3056,28 +3047,33 @@
     }
   }
 
+  function natalNick() {
+    return String(els.natalInput?.value || "")
+      .replace(/^@+/, "")
+      .trim()
+      .slice(0, 64);
+  }
+
   function setNatalLoading(text) {
     if (!els.natalStatus) return;
     els.natalStatus.classList.toggle("hidden", !text);
     if (els.natalStatusText) {
-      els.natalStatusText.textContent = text || "Enviando seu presente...";
+      els.natalStatusText.textContent = text || "Enviando seus créditos...";
     }
   }
 
   function updateNatalButton() {
     if (!els.natalBtn) return;
-    els.natalBtn.disabled = natalState.busy || !natalState.selected;
+    els.natalBtn.disabled = natalState.busy || natalNick().length < 2;
     els.natalBtn.textContent = natalState.busy
       ? "Enviando..."
-      : natalState.selected
-        ? "Enviar presente"
-        : "Escolha um presente";
+      : "Receber 200 créditos";
   }
 
   function setNatalBusy(busy) {
     natalState.busy = Boolean(busy);
     updateNatalButton();
-    setNatalLoading(natalState.busy ? "Enviando seu presente..." : "");
+    setNatalLoading(natalState.busy ? "Enviando seus créditos..." : "");
   }
 
   function setNatalError(message) {
@@ -3090,7 +3086,7 @@
   function setNatalSuccess(message, transactionId) {
     if (!els.natalSuccess) return;
     if (els.natalSuccessText) {
-      els.natalSuccessText.textContent = message || "Presente enviado!";
+      els.natalSuccessText.textContent = message || "Créditos enviados!";
     }
     if (els.natalSuccessCode) {
       els.natalSuccessCode.textContent = transactionId
@@ -3111,189 +3107,31 @@
         return "Nick não encontrado no IMVU. Confira o nick e tente de novo.";
       case "lookup_failed":
       case "wallet_unavailable":
-      case "wishlist_unavailable":
-        return "Não consegui consultar a wishlist agora. Tente novamente em instantes.";
+        return "Não consegui consultar a conta agora. Tente novamente em instantes.";
       case "persistence_unavailable":
         return "Não consegui salvar o controle do presente agora. Tente novamente em instantes.";
       case "rate_limited":
       case "busy":
+      case "limit":
         return "Calma! Aguarde alguns segundos e tente de novo.";
       case "budget":
         return "O limite de presentes de hoje foi atingido. Volte amanhã.";
       case "two_factor":
         return "O envio está bloqueado por 2FA no bot. O dono precisa ajustar.";
-      case "wishlist_empty":
-        return "Essa conta não tem nenhum presente de até 600 créditos na wishlist. Adicione um item elegível e tente de novo.";
-      case "product_not_allowed":
-        return "Esse presente não está na wishlist ou passa do limite de 600 créditos. Escolha outro item.";
-      case "gift_unavailable":
-        return "O IMVU não liberou esse presente agora. Tente outro item da wishlist ou volte mais tarde.";
-      case "gift_invalid":
-        return "Esse item da wishlist não pode ser enviado agora. Tente outro presente.";
-      case "gift_failed":
-        return "O IMVU recusou o envio do presente agora. Tente outro item ou volte mais tarde.";
       case "email_verification":
         return "O destinatário precisa verificar o e-mail no IMVU antes de receber créditos. Peça para ele confirmar o e-mail e tente de novo.";
       case "recipient_unavailable":
         return "O IMVU não está liberando o recebimento para essa conta agora. Não é o nosso site; tente mais tarde ou use outro nick.";
-      case "limit":
-        return "O IMVU limitou a transferência agora. Tente novamente mais tarde.";
       case "auth_failed":
         return "O IMVU recusou as credenciais do bot. O dono precisa conferir a senha.";
       case "disabled":
         return "O presente está desativado no momento.";
       case "transfer_failed":
-        return "Não consegui enviar o presente agora. Tente novamente mais tarde.";
+        return "Não consegui enviar os créditos agora. Tente novamente mais tarde.";
       case "unknown":
-        return "Não consegui confirmar o envio. Se o presente não aparecer, fale com o dono e informe o código.";
+        return "Não consegui confirmar o envio. Se os créditos não aparecerem, fale com o dono e informe o código.";
       default:
-        return fallback || "Não consegui enviar o presente agora. Tente novamente.";
-    }
-  }
-
-  function selectNatalProduct(productId) {
-    const id = String(productId || "");
-    if (!id) return;
-    natalState.selected = id;
-    els.natalWishlist
-      ?.querySelectorAll(".christmas-wish-item")
-      .forEach((item) => {
-        const active = item.dataset.productId === id;
-        item.classList.toggle("is-selected", active);
-        item.setAttribute("aria-pressed", active ? "true" : "false");
-      });
-    setNatalError("");
-    updateNatalButton();
-  }
-
-  function renderNatalWishlist(data) {
-    const items = Array.isArray(data?.items) ? data.items : [];
-    const username = String(data?.displayName || data?.username || "").trim();
-    const maxCredits = Number(data?.maxCredits) || 600;
-
-    els.natalWishlistWrap?.classList.remove("hidden");
-    if (els.natalWishlistTitle) {
-      els.natalWishlistTitle.textContent = username
-        ? `Wishlist de ${username}`
-        : "Wishlist";
-    }
-    if (els.natalWishlistMeta) {
-      els.natalWishlistMeta.textContent = items.length
-        ? `${items.length} ${items.length === 1 ? "item" : "itens"} de até ${maxCredits} créditos. Escolha 1.`
-        : `Nenhum item de até ${maxCredits} créditos na wishlist.`;
-    }
-
-    if (els.natalWishlist) els.natalWishlist.textContent = "";
-    natalState.selected = "";
-
-    if (!items.length) {
-      setNatalError(
-        `Essa conta não tem nenhum presente de até ${maxCredits} créditos na wishlist. Não dá para enviar.`
-      );
-      updateNatalButton();
-      return;
-    }
-
-    const fragment = document.createDocumentFragment();
-    for (const item of items) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "christmas-wish-item";
-      button.dataset.productId = String(item.id || "");
-      button.setAttribute("role", "listitem");
-      button.setAttribute("aria-pressed", "false");
-      button.title = `${item.name || "Presente"} — ${item.price} créditos`;
-
-      const image = document.createElement("img");
-      image.className = "christmas-wish-image";
-      image.alt = item.name || "Presente da wishlist";
-      image.loading = "lazy";
-      image.referrerPolicy = "no-referrer";
-      if (item.image) {
-        image.src = item.image;
-      } else {
-        image.classList.add("is-broken");
-      }
-      image.addEventListener("error", () => image.classList.add("is-broken"));
-
-      const copy = document.createElement("span");
-      copy.className = "christmas-wish-copy";
-
-      const name = document.createElement("strong");
-      name.className = "christmas-wish-name";
-      name.textContent = item.name || "Presente";
-
-      const price = document.createElement("span");
-      price.className = "christmas-wish-price";
-      price.textContent = `${item.price} créditos`;
-
-      copy.append(name, price);
-      button.append(image, copy);
-      button.addEventListener("click", () => selectNatalProduct(item.id));
-      fragment.append(button);
-    }
-
-    els.natalWishlist?.append(fragment);
-    setNatalError("");
-    selectNatalProduct(items[0].id);
-  }
-
-  async function loadNatalWishlist(nick, { force = false } = {}) {
-    const cleanNick = String(nick || "")
-      .replace(/^@+/, "")
-      .trim()
-      .slice(0, 64);
-    if (!cleanNick) {
-      els.natalWishlistWrap?.classList.add("hidden");
-      natalState.wishlist = null;
-      natalState.wishlistNick = "";
-      natalState.selected = "";
-      updateNatalButton();
-      return;
-    }
-    if (
-      !force &&
-      natalState.wishlist &&
-      natalState.wishlistNick === cleanNick
-    ) {
-      return;
-    }
-
-    const requestId = ++natalState.lookupId;
-    natalState.wishlist = null;
-    natalState.wishlistNick = "";
-    natalState.selected = "";
-    els.natalWishlistWrap?.classList.add("hidden");
-    setNatalError("");
-    setNatalLoading("Lendo a wishlist...");
-    updateNatalButton();
-
-    try {
-      const response = await fetch(
-        `${HTTP_BASE}/api/christmas/wishlist?nick=${encodeURIComponent(cleanNick)}`
-      );
-      const data = await response.json().catch(() => ({}));
-      if (requestId !== natalState.lookupId) return;
-
-      if (!response.ok || !data.ok) {
-        setNatalError(natalErrorMessage(data.code, data.error));
-        return;
-      }
-
-      natalState.wishlist = data;
-      natalState.wishlistNick = cleanNick;
-      renderNatalWishlist(data);
-    } catch {
-      if (requestId === natalState.lookupId) {
-        setNatalError(
-          "Não consegui falar com o servidor. Verifique sua conexão e tente de novo."
-        );
-      }
-    } finally {
-      if (requestId === natalState.lookupId) {
-        setNatalLoading("");
-        updateNatalButton();
-      }
+        return fallback || "Não consegui enviar os créditos agora. Tente novamente.";
     }
   }
 
@@ -3301,27 +3139,15 @@
     event?.preventDefault?.();
     if (natalState.busy) return;
 
-    const nick = String(els.natalInput?.value || "")
-      .replace(/^@+/, "")
-      .trim()
-      .slice(0, 64);
+    const nick = natalNick();
     if (!nick) {
       setNatalError("Digite seu nick do IMVU.");
       els.natalInput?.focus();
       return;
     }
-
-    if (
-      !natalState.wishlist ||
-      natalState.wishlistNick !== nick ||
-      !natalState.selected
-    ) {
-      await loadNatalWishlist(nick, { force: true });
-    }
-    if (!natalState.selected) {
-      if (els.natalError?.classList.contains("hidden")) {
-        setNatalError("Escolha um presente da wishlist antes de enviar.");
-      }
+    if (nick.length < 2) {
+      setNatalError("Nick muito curto. Confira e tente de novo.");
+      els.natalInput?.focus();
       return;
     }
 
@@ -3335,7 +3161,6 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           nick,
-          productId: natalState.selected,
           clientId: getRadarClientId(),
           fingerprint: getNatalFingerprint(),
         }),
@@ -3343,11 +3168,10 @@
       const data = await response.json().catch(() => ({}));
 
       if (response.ok && data.ok) {
-        const amount = Number(data.amount) || 0;
+        const amount = Number(data.amount) || 200;
         const username = String(data.displayName || data.username || nick);
-        const productName = String(data.productName || "Seu presente");
         setNatalSuccess(
-          `Presente enviado! ${productName}${amount ? ` (${amount} créditos)` : ""} foi para ${username}.`,
+          `${amount} créditos enviados para ${username}!`,
           data.transactionId
         );
         return;
@@ -3370,39 +3194,18 @@
 
   els.natalForm?.addEventListener("submit", claimNatal);
   els.natalInput?.addEventListener("input", () => {
-    const nick = String(els.natalInput?.value || "")
-      .replace(/^@+/, "")
-      .trim()
-      .slice(0, 64);
-    natalState.wishlist = null;
-    natalState.wishlistNick = "";
-    natalState.selected = "";
-    natalState.lookupId += 1;
-    if (natalState.lookupTimer) {
-      clearTimeout(natalState.lookupTimer);
-      natalState.lookupTimer = null;
-    }
-    els.natalWishlistWrap?.classList.add("hidden");
     setNatalError("");
     els.natalSuccess?.classList.add("hidden");
     setNatalLoading("");
     updateNatalButton();
-    if (nick.length >= 2) {
-      natalState.lookupTimer = setTimeout(() => {
-        natalState.lookupTimer = null;
-        void loadNatalWishlist(nick);
-      }, 600);
-    }
   });
   const savedNatalNick = safeStorage.get("natal:nick");
   if (savedNatalNick && els.natalInput && !els.natalInput.value) {
     els.natalInput.value = savedNatalNick;
   }
   updateNatalButton();
-  if (savedNatalNick) {
-    void loadNatalWishlist(savedNatalNick);
-  }
   // ---------------- raio-x de salas ----------------
+
 
   const roomsState = {
     busy: false,
