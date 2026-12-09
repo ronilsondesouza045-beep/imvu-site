@@ -116,11 +116,18 @@ try {
     maxGiftCredits: process.env.CHRISTMAS_MAX_CREDITS || 600,
     dailyBudget: process.env.CHRISTMAS_DAILY_BUDGET || 0,
     resolveNick: async (nick) => {
-      const logged = await tracker.ensureLogin();
-      if (!logged) {
-        throw new Error(tracker.api.lastError || "login do rastreador falhou");
+      try {
+        const logged = await tracker.ensureLogin();
+        if (!logged) {
+          throw new Error(tracker.api.lastError || "login do rastreador falhou");
+        }
+        return await tracker.api.resolve(nick);
+      } catch (error) {
+        log.warn?.(
+          `[natal] resolve pelo rastreador falhou (${error?.message || error}); usando o bot`
+        );
+        return guardianBot.resolve(nick);
       }
-      return tracker.api.resolve(nick);
     },
     getWishlist: (username, maxCredits) =>
       guardianBot.wishlist({ username, maxCredits }),

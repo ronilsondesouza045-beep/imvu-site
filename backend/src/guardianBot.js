@@ -602,6 +602,37 @@ class GuardianBot {
     }
   }
 
+  async resolve(username) {
+    await this.ensureBot();
+    if (!this.client?.authenticated) throw new Error("Bot nao conectado.");
+
+    const nick = clean(username);
+    if (!nick) return null;
+
+    let recipientId = "";
+    try {
+      recipientId = clean(await this.client.utils.id(nick, true));
+    } catch (error) {
+      if (
+        /no users|not found|unknown user|does not exist/i.test(
+          String(error?.message || "")
+        )
+      ) {
+        return null;
+      }
+      throw error;
+    }
+    if (!recipientId) return null;
+
+    const user = await this.client.users.fetch(recipientId, { force: true });
+    if (!user) return null;
+    return {
+      cid: recipientId,
+      username: clean(user.username || nick),
+      displayName: clean(user.displayName || user.username || nick),
+    };
+  }
+
   async wishlist({ username, maxCredits = 600, limit = 100 } = {}) {
     await this.ensureBot();
     if (!this.client?.authenticated) throw new Error("Bot nao conectado.");
