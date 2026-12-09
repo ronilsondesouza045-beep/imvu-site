@@ -2464,6 +2464,13 @@ export class RadarTracker {
       this.log.info(`[IMQ] preservando sala atual ${id} de ${track.nick} (motivo: ${reason})`);
       return;
     }
+    if (track.currentRoom?.id === id) {
+      // removeRoom nao limpava o estado atual: o evento deleted do IMQ ja
+      // zerava antes de chamar, mas a saida confirmada pelo roster
+      // (not_in_room) precisa limpar aqui para nao congelar a sala.
+      track.currentRoom = null;
+      this.log.info(`[tracker] ${track.nick}: estado atual limpo (motivo: ${reason})`);
+    }
     if (track.catvuRoomId === id) this.stopCatvuWatch(track);
 
     track.rooms.delete(id);
