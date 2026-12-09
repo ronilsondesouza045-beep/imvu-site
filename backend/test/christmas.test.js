@@ -9,15 +9,23 @@ const QUIET = { info() {}, warn() {}, error() {} };
 function setup(overrides = {}) {
   const db = new Database(":memory:");
   let clock = 1_000_000;
-  const calls = { send: [] };
+  const calls = { give: [] };
+  const product = {
+    id: "75139017",
+    name: "Test Gift",
+    price: 200,
+    image: "",
+    page: "",
+  };
   const gift = createChristmasGift({
     db,
     now: () => clock,
     log: QUIET,
     resolveNick: async (nick) => ({ username: nick }),
+    getWishlist: async () => ({ ok: true, items: [product] }),
     getWallet: async () => ({ credits: 1000, credit_2fa_required: false }),
-    sendCredits: async (payload) => {
-      calls.send.push(payload);
+    giveGift: async (payload) => {
+      calls.give.push(payload);
       return { status: "success" };
     },
     ...overrides,
@@ -46,10 +54,7 @@ test("envia 200 e bloqueia o mesmo nick por 24h", async (t) => {
   assert.equal(first.ok, true);
   assert.equal(first.amount, 200);
   assert.equal(first.username, "Alice");
-  assert.equal(calls.send.length, 1);
-  assert.equal(calls.send[0].username, "Alice");
-  assert.equal(calls.send[0].amount, 200);
-  assert.ok(calls.send[0].transactionId);
+  assert.equal(calls.give.length, 1);
 
   const second = await gift.claim({
     nick: "alice",
@@ -58,7 +63,7 @@ test("envia 200 e bloqueia o mesmo nick por 24h", async (t) => {
     fingerprint: "fp_22222222",
   });
   assert.equal(second.code, "already_claimed");
-  assert.equal(calls.send.length, 1);
+  assert.equal(calls.give.length, 1);
 
   tick(1_000_000 + DAY + 1);
   const third = await gift.claim({
@@ -68,23 +73,62 @@ test("envia 200 e bloqueia o mesmo nick por 24h", async (t) => {
     fingerprint: "fp_22222222",
   });
   assert.equal(third.ok, true);
-  assert.equal(calls.send.length, 2);
+  assert.equal(calls.give.length, 2);
 });
 
-test("valor configuravel de creditos", async (t) => {
-  const { db, gift, calls } = setup({ credits: 350 });
+test("wishlist filtra ate 600 e envia o item escolhido", async (t) => {
+  const { db, gift, calls } = setup({
+    getWishlist: async () => ({
+      ok: true,
+      items: [
+        { id: "1", name: "Caro", price: 700, image: "", page: "" },
+        { id: "2", name: "Bom", price: 599, image: "", page: "" },
+      ],
+    }),
+  });
   t.after(() => db.close());
 
-  assert.equal(gift.amount, 350);
+  const list = await gift.wishlist({ nick: "Alice" });
+  assert.equal(list.ok, true);
+  assert.deepEqual(list.items.map((item) => item.id), ["2"]);
+
   const result = await gift.claim({
     nick: "Alice",
+    productId: "2",
     ip: "1.1.1.1",
     clientId: "client-aaaa",
     fingerprint: "fp_11111111",
   });
   assert.equal(result.ok, true);
-  assert.equal(result.amount, 350);
-  assert.equal(calls.send[0].amount, 350);
+  assert.equal(result.amount, 599);
+  assert.equal(calls.give.length, 1);
+  assert.equal(calls.give[0].productId, "2");
+  assert.equal(calls.give[0].price, 599);
+});
+
+test("sem item ate 600 nao envia nada", async (t) => {
+  const { db, gift, calls } = setup({
+    getWishlist: async () => ({
+      ok: true,
+      items: [{ id: "1", name: "Caro", price: 601, image: "", page: "" }],
+    }),
+  });
+  t.after(() => db.close());
+
+  const list = await gift.wishlist({ nick: "Alice" });
+  assert.equal(list.ok, true);
+  assert.equal(list.items.length, 0);
+
+  const result = await gift.claim({
+    nick: "Alice",
+    productId: "1",
+    ip: "1.1.1.1",
+    clientId: "client-aaaa",
+    fingerprint: "fp_11111111",
+  });
+  assert.equal(result.code, "wishlist_empty");
+  assert.equal(calls.give.length, 0);
+  assert.equal(countRows(db), 0);
 });
 
 test("sem saldo real nao envia e nao registra", async (t) => {
@@ -100,7 +144,7 @@ test("sem saldo real nao envia e nao registra", async (t) => {
     fingerprint: "fp_11111111",
   });
   assert.equal(result.code, "no_balance");
-  assert.equal(calls.send.length, 0);
+  assert.equal(calls.give.length, 0);
   assert.equal(countRows(db), 0);
 });
 
@@ -117,7 +161,7 @@ test("libera nicks diferentes no mesmo IP, navegador e fingerprint", async (t) =
   assert.equal((await gift.claim({ nick: "Alice", ...sameNetwork })).ok, true);
   assert.equal((await gift.claim({ nick: "Bob", ...sameNetwork })).ok, true);
   assert.equal((await gift.claim({ nick: "Carol", ...sameNetwork })).ok, true);
-  assert.equal(calls.send.length, 3);
+  assert.equal(calls.give.length, 3);
 
   assert.equal(
     (await gift.claim({ nick: "Alice", ...sameNetwork })).code,
@@ -138,14 +182,14 @@ test("nick inexato nao envia", async (t) => {
     fingerprint: "fp_11111111",
   });
   assert.equal(result.code, "not_found");
-  assert.equal(calls.send.length, 0);
+  assert.equal(calls.give.length, 0);
   assert.equal(countRows(db), 0);
 });
 
 test("falha de XML-RPC libera nova tentativa", async (t) => {
   let fail = true;
   const { db, gift } = setup({
-    sendCredits: async () => {
+    giveGift: async () => {
       if (fail) {
         const error = new Error("server busy");
         error.name = "XmlRpcFault";
@@ -180,7 +224,7 @@ test("falha de XML-RPC libera nova tentativa", async (t) => {
 test("e-mail nao verificado libera nova tentativa", async (t) => {
   let fail = true;
   const { db, gift } = setup({
-    sendCredits: async () => {
+    giveGift: async () => {
       if (fail) {
         const error = new Error("recipient email is not verified");
         error.name = "CreditTransferFault";
@@ -214,7 +258,7 @@ test("e-mail nao verificado libera nova tentativa", async (t) => {
 
 test("erro indeterminado bloqueia para evitar envio duplo", async (t) => {
   const { db, gift } = setup({
-    sendCredits: async () => {
+    giveGift: async () => {
       throw new Error("network down");
     },
   });
@@ -266,7 +310,7 @@ test("claim simultaneo retorna busy", async (t) => {
   let release;
   const gate = new Promise((resolve) => { release = resolve; });
   const { db, gift } = setup({
-    sendCredits: async () => {
+    giveGift: async () => {
       await gate;
       return ["ok"];
     },
@@ -308,7 +352,7 @@ test("aceita Guest_/display name mas envia para o username real", async (t) => {
   assert.equal(first.ok, true);
   assert.equal(first.username, "Guest_tropinha1");
   assert.equal(first.displayName, "tropinha");
-  assert.equal(calls.send[0].username, "Guest_tropinha1");
+  assert.equal(calls.give[0].username, "Guest_tropinha1");
 
   const second = await gift.claim({
     nick: "tropinha",
@@ -317,12 +361,12 @@ test("aceita Guest_/display name mas envia para o username real", async (t) => {
     fingerprint: "fp_22222222",
   });
   assert.equal(second.code, "already_claimed");
-  assert.equal(calls.send.length, 1);
+  assert.equal(calls.give.length, 1);
 });
 
 test("resposta de erro do gateway nao vira sucesso", async (t) => {
   const { db, gift } = setup({
-    sendCredits: async () => "Insufficient credits",
+    giveGift: async () => "Insufficient credits",
   });
   t.after(() => db.close());
 

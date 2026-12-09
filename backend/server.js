@@ -79,9 +79,9 @@ const detective = initDetective({ tracker, guardianBot, log });
 // automatico para perguntas sobre pessoas.
 const commands = initGuardianCommands({ tracker, guardianBot, detective, log });
 
-// Presente de Natal: 200 creditos diretos por pessoa a cada 24h.
-// Sem wishlist: o modulo resolve o nick no IMVU, confere o saldo real do bot
-// e transfere os creditos direto para a conta.
+// Presente de Natal: 1 item da wishlist de ate 600 creditos por pessoa a
+// cada 24h. O modulo confere saldo real do bot e so envia depois de resolver
+// o nick exato no IMVU e validar o item na wishlist.
 let christmasGift = null;
 const christmasDbSetting = String(process.env.CHRISTMAS_DB || "").trim();
 try {
@@ -113,7 +113,7 @@ try {
   christmasGift = createChristmasGift({
     store: christmasStore,
     dbPath: christmasStore ? undefined : christmasDbPath,
-    credits: process.env.CHRISTMAS_CREDITS || 200,
+    maxGiftCredits: process.env.CHRISTMAS_MAX_CREDITS || 600,
     dailyBudget: process.env.CHRISTMAS_DAILY_BUDGET || 0,
     resolveNick: async (nick) => {
       const logged = await tracker.ensureLogin();
@@ -122,8 +122,10 @@ try {
       }
       return tracker.api.resolve(nick);
     },
+    getWishlist: (username, maxCredits) =>
+      guardianBot.wishlist({ username, maxCredits }),
     getWallet: () => guardianBot.walletStatus(),
-    sendCredits: (payload) => guardianBot.giveCredits(payload),
+    giveGift: (payload) => guardianBot.giveGift(payload),
     log,
   });
 } catch (error) {
@@ -335,6 +337,12 @@ const CHRISTMAS_STATUS = {
   two_factor: 503,
   email_verification: 422,
   recipient_unavailable: 422,
+  gift_unavailable: 422,
+  gift_invalid: 422,
+  gift_failed: 502,
+  wishlist_empty: 409,
+  wishlist_unavailable: 503,
+  product_not_allowed: 409,
   limit: 429,
   auth_failed: 503,
   invalid_nick: 400,
@@ -342,6 +350,54 @@ const CHRISTMAS_STATUS = {
   unknown: 502,
   error: 500,
 };
+
+app.get("/api/christmas/wishlist", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  if (!christmasGift) {
+    res.status(503).json({
+      ok: false,
+      code: "disabled",
+      error: "O presente de Natal esta desativado no momento.",
+    });
+    return;
+  }
+
+  const nick = safeNick(req.query.nick);
+  if (!nick) {
+    res.status(400).json({
+      ok: false,
+      code: "invalid_nick",
+      error: "Digite um nick valido.",
+    });
+    return;
+  }
+
+  const ip = String(req.ip || req.socket.remoteAddress || "");
+  if (!allowBotAction(`natal-wishlist:${ip}`, 1_200)) {
+    res.status(429).json({
+      ok: false,
+      code: "rate_limited",
+      error: "Calma! Tente de novo em alguns segundos.",
+    });
+    return;
+  }
+
+  try {
+    const result = await christmasGift.wishlist({ nick });
+    const status = result.ok ? 200 : CHRISTMAS_STATUS[result.code] || 500;
+    if (!result.ok) {
+      log.info(`[natal] wishlist ${result.code} nick=${nick} ip=${ip}`);
+    }
+    res.status(status).json(result);
+  } catch (error) {
+    log.error(`[natal] wishlist falhou: ${error?.stack || error}`);
+    res.status(500).json({
+      ok: false,
+      code: "error",
+      error: "Nao consegui ler a wishlist agora. Tente novamente.",
+    });
+  }
+});
 
 app.post("/api/christmas/claim", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
@@ -375,6 +431,7 @@ app.post("/api/christmas/claim", async (req, res) => {
   }
 
   const clientId = readClientId(req.body?.clientId);
+  const productId = String(req.body?.productId || "").trim().slice(0, 64);
   const rawFingerprint = String(req.body?.fingerprint || "").trim();
   const fingerprint = /^[A-Za-z0-9_-]{6,128}$/.test(rawFingerprint)
     ? rawFingerprint
@@ -383,6 +440,7 @@ app.post("/api/christmas/claim", async (req, res) => {
   try {
     const result = await christmasGift.claim({
       nick,
+      productId,
       ip,
       clientId,
       fingerprint,
