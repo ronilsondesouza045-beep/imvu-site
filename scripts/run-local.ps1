@@ -39,6 +39,18 @@ function Test-Port([int]$p) {
     } catch { return $false } finally { $c.Close() }
 }
 
+function Test-TunnelUrlAlive([string]$url) {
+    # Quick tunnel morto ("Tunnel not found") faz o hostname parar de
+    # resolver, mas o processo cloudflared continua vivo retentando. Sem
+    # isso o supervisor nunca trocava o tunel e o site ficava fora do ar.
+    if (-not $url) { return $false }
+    try {
+        $hostName = ([Uri]$url).Host
+        $null = [System.Net.Dns]::GetHostAddresses($hostName)
+        return $true
+    } catch { return $false }
+}
+
 function Get-BackendProcesses {
     return @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue |
         Where-Object { $_.CommandLine -match 'server\.js' })
@@ -122,6 +134,7 @@ function Start-Tunnel {
 
 $script:currentUrl = $null
 $tunnelProc = $null
+$tunnelFailures = 0
 $backendMissingSince = $null
 
 while ($true) {
@@ -145,7 +158,21 @@ while ($true) {
     }
 
     if ($null -eq $tunnelProc -or $tunnelProc.HasExited) {
+        $tunnelFailures = 0
         $tunnelProc = Start-Tunnel
+    } elseif ($script:currentUrl) {
+        if (Test-TunnelUrlAlive $script:currentUrl) {
+            $tunnelFailures = 0
+        } else {
+            $tunnelFailures += 1
+            Log "tunel sem DNS ($tunnelFailures/3): $($script:currentUrl)"
+            if ($tunnelFailures -ge 3) {
+                Log 'tunel morto; reiniciando cloudflared'
+                try { if (-not $tunnelProc.HasExited) { Stop-Process -Id $tunnelProc.Id -Force } } catch {}
+                $tunnelProc = $null
+                $tunnelFailures = 0
+            }
+        }
     }
 
     # se o push falhou antes, tenta de novo a cada ciclo

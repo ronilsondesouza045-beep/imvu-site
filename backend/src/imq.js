@@ -255,6 +255,10 @@ export class ImqClient {
     }
     this.ws = socket;
     this.connecting = false;
+    // Zera o relogio do watchdog para a nova tentativa: se a abertura do
+    // socket demorar mais que a ultima mensagem antiga, o watchdog nao pode
+    // derrubar um handshake em andamento.
+    this.lastMessageAt = now();
 
     socket.on("open", () => {
       if (this.ws !== socket) return;
@@ -318,6 +322,10 @@ export class ImqClient {
       this.watchdogTimer = setInterval(() => {
         if (this.stopped) return;
         if (!this.ws) return;
+        // Handshake em andamento: quem cuida do timeout e o handshakeTimeout
+        // do proprio websocket. Reciclar aqui matava a tentativa antes de o
+        // upgrade terminar e virava um loop eterno de reconexao.
+        if (this.ws.readyState === WebSocket.CONNECTING) return;
         const idle = now() - this.lastMessageAt;
         if (idle > 60_000) {
           this.log.warn("[imq] watchdog: 60s sem mensagem, reciclando socket");

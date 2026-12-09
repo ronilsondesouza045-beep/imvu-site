@@ -224,6 +224,16 @@ export class RadarTracker {
     return this.tracks.get(track.cid) === track && track.gen === gen;
   }
 
+  /**
+   * IMQ "cobre" o alvo quando esta conectado/autenticado E viu uma sala
+   * dele ha pouco. Fora dessa janela (IMQ caido ou sem eventos), os
+   * fallbacks (relation/roster/scanner) passam a valer para nao deixar o
+   * estado da sala congelado.
+   */
+  imqCovers(track) {
+    return Boolean(this.imq?.ready) && now() - (track.lastImqRoomAt || 0) <= PRESENCE_TRUST_MS;
+  }
+
   /** IMQ e a fonte primaria; todo o resto e fallback (scanner/relation/etc.). */
   roomSourceOf(via) {
     const value = String(via || "");
@@ -256,7 +266,12 @@ export class RadarTracker {
     const id = String(rid || "");
     const incoming = source === "imq" ? "imq" : "scanner";
     const current = track.currentRoom;
-    if (current?.source === "imq" && incoming !== "imq" && current.id !== id) {
+    if (
+      current?.source === "imq" &&
+      incoming !== "imq" &&
+      current.id !== id &&
+      this.imqCovers(track)
+    ) {
       this.log.info(
         `[IMQ] ${track.nick}: ignorando ${incoming} para ${id}; estado atual ${current.id} veio do IMQ`
       );
@@ -1833,7 +1848,12 @@ export class RadarTracker {
     // sala atual quando ela veio do IMQ. Mesmo ID pode enriquecer.
     const source = this.roomSourceOf(via);
     const current = track.currentRoom;
-    if (current?.source === "imq" && source !== "imq" && current.id !== id) {
+    if (
+      current?.source === "imq" &&
+      source !== "imq" &&
+      current.id !== id &&
+      this.imqCovers(track)
+    ) {
       this.log.info(
         `[IMQ] ${track.nick}: ignorando ${via} para ${id}; estado atual ${current.id} veio do IMQ`
       );
@@ -2437,9 +2457,10 @@ export class RadarTracker {
     const id = String(rid || "");
     const entry = track.rooms.get(id);
     if (!entry) return;
-    // A sala atual so sai por evento deleted/left do IMQ. Fallbacks
-    // (refresh, roster vazio, scanner) nunca apagam o estado atual.
-    if (track.currentRoom?.id === id && reason !== "left") {
+    // A sala atual so sai por evento deleted/left do IMQ ou por ausencia
+    // confirmada no roster (not_in_room). Fallbacks de metadado (refresh,
+    // scanner, roster vazio/403) nunca apagam o estado atual.
+    if (track.currentRoom?.id === id && reason !== "left" && reason !== "not_in_room") {
       this.log.info(`[IMQ] preservando sala atual ${id} de ${track.nick} (motivo: ${reason})`);
       return;
     }
@@ -2563,21 +2584,25 @@ export class RadarTracker {
     }
 
     // Sala publica onde o alvo nao aparece mais em rostes consecutivos:
-    // sem evento deleted do IMQ, remove depois de 2 leituras para nao
-    // manter assinatura de presenca de sala que ele ja deixou.
+    // com o IMQ cobrindo o alvo, um roster sem ele e leitura transitoria e
+    // o estado atual e preservado. Sem essa cobertura (IMQ caido, sem
+    // evento recente ou sala scanner), duas leituras seguidas sem o alvo
+    // significam que ele saiu - antes isso ficava congelado para sempre.
     const isPublicRoom = live.room.privacy !== "private" && !live.room.restricted;
     const targetInRoster = people.some((person) => person.cid === track.cid);
     if (isPublicRoom && people.length && !targetInRoster) {
-      if (track.currentRoom?.id === id) {
-        // State machine: roster de fallback nao derruba a sala atual.
-        // Somente o evento deleted/left do IMQ limpa o estado.
+      const coveredByImq = track.currentRoom?.id === id && this.imqCovers(track);
+      if (coveredByImq) {
         live.missedCount = 0;
         this.log.info(
-          `[IMQ] mantendo sala atual ${id} de ${track.nick}; roster nao confirma (so deleted limpa)`
+          `[IMQ] mantendo sala atual ${id} de ${track.nick}; roster nao confirma, IMQ ainda cobre`
         );
       } else {
         live.missedCount = (live.missedCount || 0) + 1;
         if (live.missedCount >= 2) {
+          this.log.info(
+            `[tracker] ${track.nick}: roster sem confirmacao em ${id} (imq=${this.imq.ready ? "on" : "off"}); limpando sala`
+          );
           this.removeRoom(track, id, "not_in_room");
           return;
         }
