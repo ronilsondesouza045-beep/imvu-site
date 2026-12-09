@@ -1,6 +1,6 @@
 ﻿/* IMVU Radar - service worker: cache do app + Web Push */
 
-const CACHE_NAME = 'imvu-radar-v37';
+const CACHE_NAME = 'imvu-radar-v39';
 const urlsToCache = [
   '/imvu-site/',
   '/imvu-site/index.html',
@@ -16,12 +16,24 @@ const urlsToCache = [
   '/imvu-site/assets/natal-2027.webp'
 ];
 
-self.addEventListener('install', event => {
-  event.waitUntil(
-    caches.open(CACHE_NAME)
-      .then(cache => cache.addAll(urlsToCache))
-      .then(() => self.skipWaiting())
+async function precache() {
+  const cache = await caches.open(CACHE_NAME);
+  await Promise.all(
+    urlsToCache.map(async (url) => {
+      try {
+        // cache: 'reload' ignora o cache HTTP do GitHub Pages (max-age=600)
+        // e garante que o deploy novo entre no cache do service worker.
+        const response = await fetch(url, { cache: 'reload' });
+        if (response && response.ok) await cache.put(url, response);
+      } catch {
+        /* um arquivo com falha nao derruba o install */
+      }
+    })
   );
+}
+
+self.addEventListener('install', event => {
+  event.waitUntil(precache().then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', event => {
@@ -29,6 +41,19 @@ self.addEventListener('activate', event => {
     caches.keys()
       .then(keys => Promise.all(keys.filter(key => key !== CACHE_NAME).map(key => caches.delete(key))))
       .then(() => self.clients.claim())
+      .then(async () => {
+        // Recarrega as abas abertas para saírem do HTML/JS antigo.
+        const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+        await Promise.all(clients.map(async (client) => {
+          try {
+            if (client.url && client.url.startsWith(self.location.origin)) {
+              await client.navigate(client.url);
+            }
+          } catch {
+            /* navegador sem WindowClient.navigate */
+          }
+        }));
+      })
   );
 });
 
@@ -44,7 +69,7 @@ self.addEventListener('fetch', event => {
   // App shell: network-first para o deploy novo aparecer sem ficar preso no cache.
   if (isShell) {
     event.respondWith(
-      fetch(request)
+      fetch(request, { cache: 'reload' })
         .then(response => {
           if (response && response.ok) {
             const copy = response.clone();

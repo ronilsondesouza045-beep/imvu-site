@@ -890,7 +890,7 @@
         <span>Dados via api.imvu.com e wss-imq.imvu.com</span>
         <span class="footer-links">
           <button id="termsLink" class="terms-link" type="button">Termos e Privacidade</button>
-          <span class="mono">IMVU Radar Web · v1.0.0</span>
+          <span class="mono">IMVU Radar Web · v1.0.1</span>
         </span>
       </footer>
     </main>
@@ -1047,6 +1047,13 @@
     <script src="terms.js"></script>
     <script>
       if ('serviceWorker' in navigator) {
+        const hadController = Boolean(navigator.serviceWorker.controller);
+        let swReloading = false;
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+          if (!hadController || swReloading) return;
+          swReloading = true;
+          window.location.reload();
+        });
         window.addEventListener('load', () => {
           navigator.serviceWorker.register('/imvu-site/sw.js')
             .then(reg => console.log('Service Worker registrado!', reg))
