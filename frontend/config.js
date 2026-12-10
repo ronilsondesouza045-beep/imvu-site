@@ -6,4 +6,4 @@
 //
 // Exemplo:
 // window.RADAR_BACKEND = "https://seu-backend.exemplo.com";
-window.RADAR_BACKEND = "https://privileges-changelog-tones-mate.trycloudflare.com";
+window.RADAR_BACKEND = "https://catalyst-equipment-telecharger-combined.trycloudflare.com";
