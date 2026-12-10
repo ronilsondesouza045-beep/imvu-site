@@ -1,4 +1,4 @@
-// Backend do IMVU Radar.
+﻿// Backend do IMVU Radar.
 //
 // Local (backend servindo o frontend em http://localhost:8080): deixe vazio.
 // Deploy separado (frontend na Vercel + backend no Fly.io): coloque a URL
@@ -6,4 +6,4 @@
 //
 // Exemplo:
 // window.RADAR_BACKEND = "https://seu-backend.exemplo.com";
-window.RADAR_BACKEND = "https://catalyst-equipment-telecharger-combined.trycloudflare.com";
+window.RADAR_BACKEND = "https://luther-attempts-dist-jokes.trycloudflare.com";
