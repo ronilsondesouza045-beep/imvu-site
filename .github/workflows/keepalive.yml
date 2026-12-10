@@ -14,7 +14,7 @@ jobs:
 
       - name: Ping backend from frontend/config.js
         run: |
-          URL=$(grep -oE 'window\.RADAR_BACKEND = "https://[^"]+"' frontend/config.js | head -n1 | sed -E 's/.*"(https:[^"]+)"/\1/')
+          URL=$(grep -E '^window\.RADAR_BACKEND\s*=\s*"https://[^"]+"' frontend/config.js | head -n1 | sed -E 's/.*"(https:[^"]+)"/\1/')
           echo "backend=$URL"
           test -n "$URL"
           curl -fsS --max-time 30 "$URL/health"
