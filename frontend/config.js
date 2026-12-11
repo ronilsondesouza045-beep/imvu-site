@@ -6,4 +6,4 @@
 //
 // Exemplo:
 // window.RADAR_BACKEND = "https://seu-backend.exemplo.com";
-window.RADAR_BACKEND = "https://engagement-somewhere-install-vision.trycloudflare.com";
+window.RADAR_BACKEND = "https://advance-core-paxil-mechanisms.trycloudflare.com";
