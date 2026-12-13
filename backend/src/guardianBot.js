@@ -1228,31 +1228,62 @@ class GuardianBot {
       return null;
     }
 
+    // Cada join faz POST /participants, e o IMVU responde 429 quando varias
+    // salas entram em sequencia no mesmo segundo. Sem espacar, o resume
+    // derrubava o bot justamente das salas que ja estavam armadas.
+    const RESUME_GAP_MS = Math.max(
+      0,
+      Number(process.env.GUARDIAN_RESUME_GAP_MS ?? 4_000) || 0
+    );
+    const RESUME_MAX_RETRIES = Math.max(
+      0,
+      Number(process.env.GUARDIAN_RESUME_RETRIES ?? 2) || 0
+    );
+    let resumed = 0;
+
     for (const roomId of active) {
       if (this.stopping) break;
-      try {
-        console.log(`[guardian] retomando sala ${roomId} apos restart`);
-        await this.join(roomId, {
-          modo: "guardiao",
-          resume: true,
-          ownerClientId: owners.get(roomId) || "",
-        });
-        this.pushEvent(roomId, "resume", `🔄 Sala ${roomId} retomada apos restart`);
-      } catch (error) {
-        const message = error?.message || String(error);
-        if (/not authorized for request/i.test(message)) {
-          // Sala deletada, privada ou bot removido: retentar a cada restart so
-          // polui o log e mente no status. O cliente reativa pela pagina.
-          clearGuardianRoom(roomId);
-          console.warn(
-            `[guardian] sala ${roomId} recusou o bot (${message}); estado removido.`
-          );
-          continue;
+      if (resumed > 0 && RESUME_GAP_MS > 0) {
+        await new Promise((resolve) => setTimeout(resolve, RESUME_GAP_MS));
+      }
+      resumed += 1;
+
+      for (let retry = 0; ; retry += 1) {
+        try {
+          console.log(`[guardian] retomando sala ${roomId} apos restart`);
+          await this.join(roomId, {
+            modo: "guardiao",
+            resume: true,
+            ownerClientId: owners.get(roomId) || "",
+          });
+          this.pushEvent(roomId, "resume", `🔄 Sala ${roomId} retomada apos restart`);
+          break;
+        } catch (error) {
+          const message = error?.message || String(error);
+          const rateLimited = /\b429\b|rate limit|too many attempts/i.test(message);
+          if (rateLimited && retry < RESUME_MAX_RETRIES) {
+            const wait = RESUME_GAP_MS * (retry + 1) * 2;
+            console.warn(
+              `[guardian] 429 ao retomar ${roomId}; nova tentativa em ${Math.round(wait / 1000)}s`
+            );
+            await new Promise((resolve) => setTimeout(resolve, wait));
+            continue;
+          }
+          if (/not authorized for request/i.test(message)) {
+            // Sala deletada, privada ou bot removido: retentar a cada restart so
+            // polui o log e mente no status. O cliente reativa pela pagina.
+            clearGuardianRoom(roomId);
+            console.warn(
+              `[guardian] sala ${roomId} recusou o bot (${message}); estado removido.`
+            );
+          } else {
+            this.setRoomError(roomId, error);
+            console.warn(
+              `[guardian] nao consegui retomar ${roomId}: ${message}`
+            );
+          }
+          break;
         }
-        this.setRoomError(roomId, error);
-        console.warn(
-          `[guardian] nao consegui retomar ${roomId}: ${message}`
-        );
       }
     }
 
