@@ -13,6 +13,7 @@ import { safeNick } from "./src/imvu.js";
 import { pushAvailable, pushPublicKey } from "./src/push.js";
 import { guardianBot } from "./src/guardianBot.js";
 import { listSpeakers, speakerCount } from "./src/speakerLog.js";
+import { conversationStats } from "./src/conversationLog.js";
 import { proxyStatus } from "./src/proxy.js";
 import { initDetective } from "./src/detective.js";
 import { initGuardianCommands } from "./src/guardianCommands.js";
@@ -215,6 +216,7 @@ app.get("/health", (_req, res) => {
     },
     roomIndex: roomIndex.stats(),
     crawler: crawler.stats(),
+    conversations: conversationStats(),
     now: Date.now(),
   });
 });

@@ -5,6 +5,7 @@ import {
   gerarResposta,
   podeResponder,
   registrarResposta,
+  hidratarHistorico,
   COOLDOWN_MS,
   isAiConfigured,
   isTavilyConfigured,
@@ -21,6 +22,10 @@ import {
 } from "./subscriptions.js";
 import { parseRecentRoomsEnvelope } from "./imvu.js";
 import { recordSpeaker } from "./speakerLog.js";
+import {
+  recordConversation,
+  loadConversation,
+} from "./conversationLog.js";
 
 /**
  * Guardião de Sala multi-sala.
@@ -168,6 +173,8 @@ class GuardianBot {
     this.lastError = "";
     this.rooms = new Map();
     this.joiningRooms = new Map();
+    // Pares (sala:cid) cuja memoria ja foi reposta do SQLite neste processo.
+    this.hydratedConversations = new Set();
     this.onParticipantEvent = null;
     // Callbacks injetados pelo roteador de comandos (server.js).
     this.onCommand = null;
@@ -1608,6 +1615,20 @@ class GuardianBot {
       });
     }
 
+    // Repoe a memoria do disco uma vez por par (sala:cid) neste processo.
+    // Sem isso o bot esquecia tudo a cada restart do backend.
+    if (!this.hydratedConversations.has(userKey)) {
+      this.hydratedConversations.add(userKey);
+      try {
+        const lembrancas = loadConversation(roomId, userId, 20);
+        if (lembrancas.length) hidratarHistorico(userKey, lembrancas);
+      } catch (error) {
+        console.warn(
+          `[guardian] falha ao repor memoria de ${authorName}: ${error?.message || error}`
+        );
+      }
+    }
+
     const resposta = await gerarResposta(
       text,
       contextoDaSala,
@@ -1616,6 +1637,28 @@ class GuardianBot {
       authorName
     );
     if (!resposta) return;
+
+    // Grava a conversa em disco: quem falou e o que o bot respondeu.
+    try {
+      recordConversation({
+        cid: userId,
+        roomId,
+        nick: authorName,
+        role: "user",
+        text,
+      });
+      recordConversation({
+        cid: userId,
+        roomId,
+        nick: authorName,
+        role: "assistant",
+        text: resposta,
+      });
+    } catch (error) {
+      console.warn(
+        `[guardian] falha ao gravar conversa: ${error?.message || error}`
+      );
+    }
 
     const current = this.rooms.get(roomId);
     const botRoom = this.bot?.rooms.get(roomId);

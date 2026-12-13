@@ -16,7 +16,7 @@ import { RADAR_STOPWORDS } from "./commandRouter.js";
  */
 
 const SYSTEM_PROMPT =
-  "Você é o Guardião, um assistente de IA super inteligente em uma sala do IMVU. Você é amigável, engraçado e conversa sobre qualquer assunto. Você tem memória do que foi falado. A mensagem do usuário já foi dirigida a você; responda diretamente, sem perguntar se deve responder. Responda sempre em português do Brasil, de forma natural, direta e curta (máximo 3 frases). Não explique seu raciocínio nem peça confirmação. Sempre que souber o nome de quem está falando, use o nome na resposta. Nunca invente links de perfil: use exatamente os links fornecidos no contexto da sala. Não mencione a sala ou o IMVU a menos que o usuário pergunte. Use a data e hora atuais informadas no contexto para interpretar 'hoje', 'amanhã', 'próximo' e calcular prazos; quando a pergunta envolver quantos dias faltam, calcule a partir da data atual e não copie contagens de dias dos resultados da web. Quando o contexto da web (Tavily) for fornecido, use os dados mais recentes dele e ignore informações antigas do seu treinamento; se o contexto contradisser o que você sabe, siga o contexto. Só diga que pesquisou/consultou a internet quando o contexto da web estiver presente. Nunca invente fatos, datas, feriados, preços ou notícias: se a busca falhar ou não tiver a informação, avise.";
+  "Você é o Guardião, um assistente de IA super inteligente em uma sala do IMVU. Você é amigável, engraçado e conversa sobre qualquer assunto. Você tem memória do que foi falado. A mensagem do usuário já foi dirigida a você; responda diretamente, sem perguntar se deve responder. Responda sempre em português do Brasil, de forma natural, direta e curta (máximo 3 frases). Não explique seu raciocínio nem peça confirmação. Sempre que souber o nome de quem está falando, use o nome na resposta. Nunca invente links de perfil: use exatamente os links fornecidos no contexto da sala. Não mencione a sala ou o IMVU a menos que o usuário pergunte. Use a data e hora atuais informadas no contexto para interpretar 'hoje', 'amanhã', 'próximo' e calcular prazos; quando a pergunta envolver quantos dias faltam, calcule a partir da data atual e não copie contagens de dias dos resultados da web. Quando o contexto da web (Tavily) for fornecido, use os dados mais recentes dele e ignore informações antigas do seu treinamento; se o contexto contradisser o que você sabe, siga o contexto. Só diga que pesquisou/consultou a internet quando o contexto da web estiver presente. Ao usar o contexto da web, cite a fonte com o link exato copiado de um dos resultados, no formato 'Fonte: https://...'; nunca invente, encurte ou complete uma URL. Quando o contexto da web NÃO estiver presente, responda com o seu próprio conhecimento e com a memória da conversa. Se perguntarem o que foi falado antes, use o histórico da conversa e não diga que precisaria pesquisar. Nunca invente fatos, datas, feriados, preços ou notícias: se a busca falhar ou não tiver a informação, avise.";
 
 const SOCIAL_SYSTEM_RULES =
   "Você tem acesso à internet e deve usá-la para buscar informações sobre usuários quando solicitado. " +
@@ -478,8 +478,43 @@ function respostaDataHora(textoUsuario) {
   return `Agora são ${time} (horário de Brasília).`;
 }
 
+// O Nemotron as vezes vaza o raciocinio em ingles dentro do proprio `content`
+// (nao no reasoning_content). Isso ia direto para o chat do IMVU como
+// "This is from Folha de SP, dated 11/13/26...". Detecta pelo marcador e
+// refaz a resposta sem thinking; se ainda vazar, o sanitize corta.
+const RACIOCINIO_VAZADO =
+  /\b(?:this is from|which matches|the user[’'s]? (?:is|asks|wants|said)|i need to|i should|i will|let me|let[’']s (?:check|see|make)|thinking process|according to|the context|user asks|user input|we need to|i[’']m going to|it seems|wait,|actually,|dated\s+\d{1,2}\/\d{1,2}\/\d{2,4})\b/i;
+
+function temVazamentoRaciocinio(value) {
+  return RACIOCINIO_VAZADO.test(String(value || ""));
+}
+
+function limparVazamentoRaciocinio(value) {
+  let out = String(value || "").trim();
+  if (!out) return "";
+  const marca = RACIOCINIO_VAZADO.exec(out);
+  if (marca && marca.index > 0) out = out.slice(0, marca.index).trim();
+  else if (marca) out = "";
+
+  if (out.length < 25) {
+    // Content comecou no meio do raciocinio: aproveita as frases que estao
+    // claramente em portugues (acento ou palavra PT) e ignora o resto.
+    const frases = String(value || "")
+      .split(/(?<=[.!?])\s+/)
+      .map((f) => f.trim())
+      .filter(
+        (f) =>
+          f &&
+          !RACIOCINIO_VAZADO.test(f) &&
+          /[ãõçáéíóúâêôà]/i.test(f)
+      );
+    out = frases.slice(-3).join(" ").trim();
+  }
+  return out;
+}
+
 function sanitizeReply(value) {
-  let text = String(value || "")
+  let text = limparVazamentoRaciocinio(value)
     .replace(/\s+/g, " ")
     .trim()
     // O chat do IMVU e texto puro: markdown apareceria como asterisco/backtick.
@@ -519,6 +554,7 @@ function respostaFallbackRapida() {
 
 function pediuPesquisa(texto) {
   const t = String(texto || "");
+  const trim = t.trim();
   if (
     /\b(pesquise|pesquisar|procure|busque|promo[cç][aã]o|promo[cç][oõ]es|pre[cç]o|not[ií]cia|not[ií]cias|o que est[aá] acontecendo|internet|tavily)\b/i.test(
       t
@@ -530,11 +566,21 @@ function pediuPesquisa(texto) {
   // Conversa casual nao precisa de busca.
   if (
     /^(oi|ol[aá]|hey|salve|bom dia|boa tarde|boa noite|tudo bem|como voc[eê] (est[aá]|vai)|quem [eé] voc[eê])\b/i.test(
-      t.trim()
+      trim
     )
   ) {
     return false;
   }
+
+  // Pergunta sobre a propria conversa ou sobre a sala tem resposta na memoria
+  // e no contexto. Buscar na internet aqui trazia resultado aleatorio (o
+  // Tavily devolvia noticia de famoso para "o que eu perguntei antes?") e
+  // ainda sobrescrevia o historico com lixo.
+  const sobreConversa =
+    /\b(perguntei|perguntou|falei|falou|disse|disse-me|respondeu|respondi|combinamos|anterior|antes disso|o que eu|vc (disse|falou)|voc[eê] (disse|falou)|quem (t[aá]|est[aá]) aqui|nesta sala|nessa sala|desta sala|dessa sala|da sala|t[aá] aqui)\b/i.test(
+      t
+    );
+  if (sobreConversa) return false;
 
   // Perguntas factuais ("quem/qual/quando/onde/quanto/como/por que") e
   // assuntos que mudam rapido merecem contexto da internet, tipo ChatGPT.
@@ -731,6 +777,28 @@ function salvarHistorico(userId, textoUsuario, resposta) {
   }
 }
 
+/**
+ * Repoe a memoria em RAM a partir do disco. O historico vive em Map e some a
+ * cada restart; sem hidratar, o bot esquecia no boot quem falou o que.
+ * Devolve quantas mensagens foram carregadas.
+ */
+export function hidratarHistorico(userId, mensagens) {
+  const key = chaveUsuario(userId);
+  if (!Array.isArray(mensagens) || !mensagens.length) return 0;
+  const limpo = mensagens
+    .filter(
+      (item) =>
+        item &&
+        (item.role === "user" || item.role === "assistant") &&
+        item.content
+    )
+    .map((item) => ({ role: item.role, content: String(item.content) }))
+    .slice(-MAX_HISTORY_MESSAGES);
+  if (!limpo.length) return 0;
+  historico.set(key, limpo);
+  return limpo.length;
+}
+
 export function limparHistorico(userId) {
   if (userId === undefined) {
     historico.clear();
@@ -739,8 +807,7 @@ export function limparHistorico(userId) {
   }
   const key = chaveUsuario(userId);
   historico.delete(key);
-  nomesPorUsuario.delete(key);
-}
+  nomesPorUsuario.delete(key);}
 
 // ---------------- Tavily ----------------
 
@@ -1149,10 +1216,40 @@ export async function gerarResposta(
         FAST_TIMEOUT_MS
       );
     }
+    if (temVazamentoRaciocinio(rawReply)) {
+      console.warn(
+        "[ai] content veio com raciocinio vazado em ingles; refazendo sem thinking."
+      );
+      rawReply = await withTimeout(
+        gerarStreamNvidia(messages, { thinking: false }),
+        FAST_TIMEOUT_MS
+      ).catch(() => rawReply);
+    }
+
     const reply = sanitizeReply(rawReply);
     if (!reply) throw new Error("NVIDIA retornou resposta vazia");
 
+    // Garante que a fonte da pesquisa vai junto. O modelo costuma resumir o
+    // resultado e esquecer a URL; sem ela a pessoa nao consegue conferir e o
+    // Tavily vira caixa-preta. Vale so quando houve busca de verdade.
+    const primeiraFonteWeb = (() => {
+      const match = /https?:\/\/[^\s)"'<>]+/.exec(tavilyResult || "");
+      return match ? match[0].replace(/[.,;:]+$/, "") : "";
+    })();
+
     let finalReply = reply;
+    if (
+      primeiraFonteWeb &&
+      !/https?:\/\//i.test(finalReply) &&
+      !/^busca na internet indispon/i.test(webContext)
+    ) {
+      const sufixo = ` Fonte: ${primeiraFonteWeb}`;
+      const base = finalReply
+        .slice(0, Math.max(0, 420 - sufixo.length))
+        .trim();
+      finalReply = `${base}${sufixo}`;
+    }
+
     if (
       alvoSocial &&
       socialData?.link &&
