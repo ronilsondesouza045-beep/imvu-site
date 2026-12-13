@@ -2,6 +2,10 @@
   - type: web
     name: imvu-site-backend
     runtime: node
+    # free = sobe sem cartao, mas DORME apos 15min sem trafego HTTP.
+    # Para o Guardiao ficar 24h na sala, troque para "starter" no dashboard
+    # (Settings > Instance Type) DEPOIS que o servico existir. Se mudar aqui
+    # para starter e o billing estiver pendente, o blueprint falha na criacao.
     plan: free
     rootDir: backend
     buildCommand: npm install --omit=dev
@@ -17,9 +21,16 @@
         sync: false
       - key: IMVU_PASS
         sync: false
+      # Proxy residencial de saida SO para o IMVU. Obrigatorio no Render:
+      # o IMVU bloqueia TCP 443 de datacenter (Fly ja confirmado). Sem isso
+      # o login do tracker e do bot falha com timeout.
+      - key: IMVU_PROXY
+        sync: false
       - key: CORS_ORIGIN
         value: "*"
       - key: PUBLIC_SITE_URL
+        value: "https://ronilsondesouza045-beep.github.io/imvu-site"
+      - key: SITE_URL
         value: "https://ronilsondesouza045-beep.github.io/imvu-site"
       - key: MAX_WATCHERS
         value: "20"
@@ -51,6 +62,18 @@
         value: "nvidia/nemotron-3.5-lightning-30b-a3b"
       - key: TAVILY_API_KEY
         sync: false
+      # Web Push (service worker exige HTTPS). Sem estas tres o botao
+      # "Receba avisos no celular" quebra no frontend.
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
+      - key: VAPID_SUBJECT
+        sync: false
+      - key: ALERT_TTL_MS
+        value: "86400000"
+      - key: MAX_ALERTS
+        value: "30"
       - key: CHRISTMAS_DB
         value: "github:ronilsondesouza045-beep/imvu-natal-state/state/christmas.json"
       - key: CHRISTMAS_GITHUB_TOKEN

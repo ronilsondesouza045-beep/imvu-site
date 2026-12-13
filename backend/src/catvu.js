@@ -65,6 +65,7 @@ function parseJinaJson(text) {
  * que o catvu bloqueia. Direto primeiro, Jina so como ultimo recurso.
  */
 async function fetchCatvuJson(url, { timeout = 30_000 } = {}) {
+  let directError = null;
   if (!preferJina()) {
     try {
       const directTimeout = Math.max(5_000, Math.min(timeout, 50_000));
@@ -79,6 +80,7 @@ async function fetchCatvuJson(url, { timeout = 30_000 } = {}) {
       });
       runtime.lastDirectStatus = direct.status;
       if (direct.ok) return await direct.json();
+      directError = new Error(`catvu HTTP ${direct.status}`);
       if (process.env.CATVU_DEBUG) {
         console.error(`[catvu] direct ${url} HTTP ${direct.status}`);
       }
@@ -86,11 +88,17 @@ async function fetchCatvuJson(url, { timeout = 30_000 } = {}) {
       if (process.env.CATVU_DEBUG) {
         console.error(`[catvu] direct ${url} falhou:`, error?.message || error);
       }
-      // Direto estourou o tempo: o catvu esta lento/fora, e o Jina (que ja
-      // bloqueia o catvu) so faria a busca esperar outros 45s. HTTP 403/429
-      // ainda vale tentar o fallback; timeout nao.
+      // Direto estourou o tempo: o catvu esta lento/fora.
       if (error?.name === "TimeoutError" || error?.name === "AbortError") throw error;
+      directError = error;
     }
+  }
+
+  // O r.jina.ai passou a devolver 422 para o catvu (o proprio site bloqueia o
+  // proxy). O fallback so gastava 15s por busca e mascarava o erro real do
+  // acesso direto no /health. Fica disponivel apenas em CATVU_MODE=jina.
+  if (!preferJina()) {
+    throw directError || new Error("catvu indisponivel: acesso direto falhou");
   }
 
   const jinaUrl = `https://r.jina.ai/http://${String(url).replace(/^https?:\/\//, "")}`;

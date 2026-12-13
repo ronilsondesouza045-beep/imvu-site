@@ -1,0 +1,96 @@
+# Blueprint para conta Render COM billing ativo.
+#
+# Diferencas em relacao ao render.yaml (free):
+#   - plan: starter  -> nao dorme apos 15min (o Guardiao fica 24h na sala)
+#   - disk radar-data -> /var/data sobrevive a deploy e restart
+#   - GUARDIAN_DB    -> TODOS os modulos SQLite (radar, visitas, falantes,
+#                       detetive, cache, comandos, assinaturas) apontam para
+#                       o disco persistente. Basta esta variavel: cada modulo
+#                       le GUARDIAN_DB antes de cair no data/radar.db local.
+#
+# Custo estimado: US$ 7 (starter) + US$ 1.25 (5 GB de disco) = ~US$ 8.25/mes.
+#
+# Use este arquivo renomeando para render.yaml antes de conectar o Blueprint,
+# ou crie o servico pelo dashboard e aplique as envs manualmente.
+
+services:
+  - type: web
+    name: imvu-site-backend
+    runtime: node
+    plan: starter
+    rootDir: backend
+    buildCommand: npm install --omit=dev
+    startCommand: npm start
+    healthCheckPath: /health
+    autoDeploy: false
+    disk:
+      name: radar-data
+      mountPath: /var/data
+      sizeGB: 5
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: GUARDIAN_DB
+        value: /var/data/radar.db
+      - key: IMVU_USER
+        sync: false
+      - key: IMVU_PASS
+        sync: false
+      - key: IMVU_PROXY
+        sync: false
+      - key: CORS_ORIGIN
+        value: "*"
+      - key: PUBLIC_SITE_URL
+        value: "https://ronilsondesouza045-beep.github.io/imvu-site"
+      - key: SITE_URL
+        value: "https://ronilsondesouza045-beep.github.io/imvu-site"
+      - key: MAX_WATCHERS
+        value: "20"
+      - key: TARGET_ROOM_SCAN
+        value: "800"
+      - key: OWN_ROOM_SCAN
+        value: "120"
+      - key: BOT_EMAIL
+        sync: false
+      - key: BOT_PASSWORD
+        sync: false
+      - key: BOT_USERNAME
+        sync: false
+      - key: BOT_ALLOW_SAME_ACCOUNT
+        value: "1"
+      - key: BOT_SEND_INTERVAL_MS
+        value: "1500"
+      - key: GUARDIAN_TRIAL_HOURS
+        value: "720"
+      - key: VISIT_HISTORY_HOURS
+        value: "2160"
+      - key: GUARDIAN_AUTO_ROOM
+        value: "394019688-1"
+      - key: GUARDIAN_COOLDOWN_MS
+        value: "5000"
+      - key: NVIDIA_API_KEY
+        sync: false
+      - key: NVIDIA_MODEL
+        value: "nvidia/nemotron-3.5-lightning-30b-a3b"
+      - key: TAVILY_API_KEY
+        sync: false
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
+      - key: VAPID_SUBJECT
+        sync: false
+      - key: ALERT_TTL_MS
+        value: "86400000"
+      - key: MAX_ALERTS
+        value: "30"
+      - key: CHRISTMAS_DB
+        value: "github:ronilsondesouza045-beep/imvu-natal-state/state/christmas.json"
+      - key: CHRISTMAS_GITHUB_TOKEN
+        sync: false
+      - key: TELEGRAM_TOKEN
+        sync: false
+      - key: MAX_TELEGRAM_ALVOS
+        value: "30"
+      - key: MAX_TELEGRAM_ALVOS_POR_CHAT
+        value: "3"
