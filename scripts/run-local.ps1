@@ -454,6 +454,7 @@ while ($true) {
 
         # 4. status para diagnostico
         try {
+            $liveProcs = @(Get-BackendProcesses)
             $status = [ordered]@{
                 updatedAt      = (Get-Date).ToString('o')
                 backendOk      = [bool]$backendOk
@@ -461,7 +462,7 @@ while ($true) {
                 tunnelOk       = [bool]$script:lastTunnelOk
                 remoteConfigOk = ([bool]$script:currentUrl -and ($script:remoteOkUrl -eq $script:currentUrl))
                 pagesOk        = ([bool]$script:currentUrl -and ($script:pagesVerifiedUrl -eq $script:currentUrl))
-                backendPids    = @($procs | ForEach-Object { $_.ProcessId })
+                backendPids    = @($liveProcs | ForEach-Object { $_.ProcessId })
             }
             [IO.File]::WriteAllText($statusFile, ($status | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding($false)))
         } catch {}
