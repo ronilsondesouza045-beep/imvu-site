@@ -60,7 +60,8 @@ try {
 public static extern uint SetThreadExecutionState(uint esFlags);
 '@
     }
-    [void][ImvuRadarAwake]::SetThreadExecutionState(0x80000001)
+    # ES_CONTINUOUS (0x80000000) | ES_SYSTEM_REQUIRED (0x00000001)
+    [void][ImvuRadarAwake]::SetThreadExecutionState([uint32]2147483649)
 } catch { Log ('keep-awake indisponivel: ' + $_.Exception.Message) }
 
 function Get-WebText([string]$url, [int]$timeoutSec = 8) {
