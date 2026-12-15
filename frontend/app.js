@@ -4,27 +4,42 @@
   const $ = (selector) => document.querySelector(selector);
   const params = new URLSearchParams(window.location.search);
 
-  const configuredBackend = String(window.RADAR_BACKEND || params.get("backend") || "").trim();
+  const explicitBackend = String(params.get("backend") || "").trim();
+  const configuredBackend = String(explicitBackend || window.RADAR_BACKEND || "").trim();
   const isHttpPage = window.location.protocol === "http:" || window.location.protocol === "https:";
-  const HTTP_BASE = (configuredBackend || (isHttpPage ? window.location.origin : "http://localhost:8080")).replace(/\/+$/, "");
+  const defaultBackend = (configuredBackend || (isHttpPage ? window.location.origin : "http://localhost:8080")).replace(/\/+$/, "");
 
-  let WS_URL = "ws://localhost:8080";
-  try {
-    const url = new URL(HTTP_BASE);
-    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-    url.pathname = "/";
-    url.search = "";
-    url.hash = "";
-    WS_URL = url.toString().replace(/\/$/, "");
-  } catch {
-    WS_URL = "ws://localhost:8080";
+  function wsUrlFromBase(base) {
+    try {
+      const url = new URL(base);
+      url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+      url.pathname = "/";
+      url.search = "";
+      url.hash = "";
+      return url.toString().replace(/\/$/, "");
+    } catch {
+      return "ws://localhost:8080";
+    }
   }
+
+  let HTTP_BASE = defaultBackend;
+  let WS_URL = wsUrlFromBase(HTTP_BASE);
+  window.RADAR_HTTP_BASE = HTTP_BASE;
+
+  // O tunel quick do Cloudflare troca de URL quando cai. O app descobre a URL
+  // nova sozinho (API do GitHub + config.js do Pages) e reconecta sem reload.
+  const backendTracker = {
+    discovering: false,
+    lastDiscoverAt: 0,
+  };
 
   const state = {
     ws: null,
     connected: false,
     reconnectTimer: null,
     reconnectDelay: 1000,
+    reconnectAttempts: 0,
+    lastMessageAt: 0,
     currentNick: "",
     passive: false,
     passiveMessage: "",
@@ -342,6 +357,133 @@
     }
   }
 
+  const CONFIG_CONTENTS_API =
+    "https://api.github.com/repos/ronilsondesouza045-beep/imvu-site/contents/frontend/config.js";
+
+  function parseBackendFromConfig(text) {
+    const match = String(text || "").match(/RADAR_BACKEND\s*=\s*["'](https?:\/\/[^"']+)["']/);
+    return match ? match[1].trim().replace(/\/+$/, "") : "";
+  }
+
+  async function probeBackend(base, timeoutMs = 6000) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      const response = await fetch(`${base}/health?t=${Date.now()}`, {
+        cache: "no-store",
+        signal: controller.signal,
+      }).finally(() => clearTimeout(timer));
+      if (!response.ok) return false;
+      const json = await response.json().catch(() => null);
+      return Boolean(json && json.ok === true);
+    } catch {
+      return false;
+    }
+  }
+
+  async function fetchPublishedBackend() {
+    // API de contents enxerga o commit novo na hora, sem esperar Pages/CDN.
+    try {
+      const response = await fetch(`${CONFIG_CONTENTS_API}?ref=main&t=${Date.now()}`, {
+        cache: "no-store",
+        headers: { Accept: "application/vnd.github+json" },
+      });
+      if (response.ok) {
+        const json = await response.json().catch(() => null);
+        if (json?.content) {
+          const text = atob(String(json.content).replace(/\s+/g, ""));
+          const found = parseBackendFromConfig(text);
+          if (found) return found;
+        }
+      }
+    } catch {
+      /* rede/cors/limite: cai para o config.js do Pages */
+    }
+    try {
+      const url = new URL("config.js", document.baseURI);
+      url.searchParams.set("t", String(Date.now()));
+      const response = await fetch(url, { cache: "no-store" });
+      if (response.ok) return parseBackendFromConfig(await response.text());
+    } catch {
+      /* ignora */
+    }
+    return "";
+  }
+
+  function applyBackend(nextBase, { persist = true } = {}) {
+    const clean = String(nextBase || "").trim().replace(/\/+$/, "");
+    if (!/^https?:\/\//i.test(clean)) return false;
+    const ws = wsUrlFromBase(clean);
+    if (clean === HTTP_BASE && ws === WS_URL) return false;
+    HTTP_BASE = clean;
+    WS_URL = ws;
+    window.RADAR_BACKEND = clean;
+    window.RADAR_HTTP_BASE = clean;
+    if (persist) {
+      try {
+        localStorage.setItem("radar:backend", JSON.stringify({ url: clean, at: Date.now() }));
+      } catch {
+        /* modo privado */
+      }
+    }
+    try {
+      window.dispatchEvent(new CustomEvent("radar:backend-changed", { detail: { base: clean } }));
+    } catch {
+      /* ignora */
+    }
+    const socket = state.ws;
+    if (socket) {
+      try {
+        socket.close();
+      } catch {
+        /* ignora */
+      }
+    }
+    if (state.reconnectTimer) {
+      clearTimeout(state.reconnectTimer);
+      state.reconnectTimer = null;
+    }
+    state.reconnectDelay = 800;
+    state.reconnectAttempts = 0;
+    toast("Reconectando ao servidor", {
+      kind: "info",
+      detail: "O endereço do túnel mudou e o app encontrou o novo automaticamente.",
+    });
+    connect();
+    return true;
+  }
+
+  async function discoverBackend() {
+    if (explicitBackend) return false;
+    if (backendTracker.discovering) return false;
+    const now = Date.now();
+    if (now - backendTracker.lastDiscoverAt < 12_000) return false;
+    backendTracker.lastDiscoverAt = now;
+    backendTracker.discovering = true;
+    try {
+      const found = await fetchPublishedBackend();
+      if (!found || found === HTTP_BASE) return false;
+      if (!(await probeBackend(found, 7000))) return false;
+      return applyBackend(found);
+    } catch {
+      return false;
+    } finally {
+      backendTracker.discovering = false;
+    }
+  }
+
+  async function initCachedBackend() {
+    if (explicitBackend) return;
+    try {
+      const cached = JSON.parse(localStorage.getItem("radar:backend") || "null");
+      const url = cached && typeof cached.url === "string" ? cached.url.trim().replace(/\/+$/, "") : "";
+      if (!url || url === HTTP_BASE || !/^https?:\/\//i.test(url)) return;
+      if (await probeBackend(url, 3500)) applyBackend(url, { persist: false });
+    } catch {
+      /* ignora */
+    }
+  }
+
   function connect() {
     if (state.ws && (state.ws.readyState === WebSocket.OPEN || state.ws.readyState === WebSocket.CONNECTING)) return;
     if (state.reconnectTimer) {
@@ -364,6 +506,8 @@
       if (state.ws !== socket) return;
       state.connected = true;
       state.reconnectDelay = 1000;
+      state.reconnectAttempts = 0;
+      state.lastMessageAt = Date.now();
       setConnection("online");
       if (state.watching && state.currentNick) {
         wsSend({ type: "watch", nick: state.currentNick });
@@ -372,6 +516,7 @@
 
     socket.addEventListener("message", (event) => {
       if (state.ws !== socket) return;
+      state.lastMessageAt = Date.now();
       let message;
       try {
         message = JSON.parse(event.data);
@@ -410,7 +555,11 @@
     if (state.reconnectTimer) return;
     const wait = state.reconnectDelay;
     state.reconnectDelay = Math.min(Math.round(state.reconnectDelay * 1.7), 15_000);
+    state.reconnectAttempts += 1;
     setConnection("offline");
+    if (state.reconnectAttempts >= 2) {
+      discoverBackend().catch(() => {});
+    }
     state.reconnectTimer = setTimeout(() => {
       state.reconnectTimer = null;
       connect();
@@ -3994,10 +4143,34 @@
   }
 
   connect();
+  initCachedBackend().catch(() => {});
   initAlerts().catch(() => {});
+
+  window.addEventListener("online", () => {
+    if (!state.connected) {
+      state.reconnectDelay = 800;
+      connect();
+      discoverBackend().catch(() => {});
+    }
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && !state.connected) {
+      state.reconnectDelay = 800;
+      connect();
+      discoverBackend().catch(() => {});
+    }
+  });
 
   setInterval(() => {
     if (state.connected) {
+      if (state.lastMessageAt && Date.now() - state.lastMessageAt > 75_000) {
+        try {
+          state.ws?.close();
+        } catch {
+          /* ignora */
+        }
+        return;
+      }
       wsSend({ type: "ping" });
     } else {
       connect();

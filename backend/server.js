@@ -195,6 +195,7 @@ app.use(
 app.use(express.json({ limit: "16kb" }));
 
 app.get("/health", (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   res.json({
     ok: true,
     service: "imvu-radar-backend",

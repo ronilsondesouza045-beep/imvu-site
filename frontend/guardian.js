@@ -3,11 +3,13 @@
 
   const $ = (selector) => document.querySelector(selector);
   const params = new URLSearchParams(window.location.search);
-  const configuredBackend = String(params.get("backend") || window.RADAR_BACKEND || "").trim();
-  const isHttpPage = window.location.protocol === "http:" || window.location.protocol === "https:";
-  const HTTP_BASE = (
-    configuredBackend || (isHttpPage ? window.location.origin : "http://localhost:8080")
-  ).replace(/\/+$/, "");
+  const explicitBackend = String(params.get("backend") || "").trim();
+  // Le a base atual do app (que troca sozinha quando o tunel muda de URL).
+  function httpBase() {
+    const chosen = String(window.RADAR_HTTP_BASE || explicitBackend || window.RADAR_BACKEND || "").trim();
+    const isHttpPage = window.location.protocol === "http:" || window.location.protocol === "https:";
+    return (chosen || (isHttpPage ? window.location.origin : "http://localhost:8080")).replace(/\/+$/, "");
+  }
 
   const els = {
     radarView: $("#radarView"),
@@ -269,7 +271,7 @@
 
     try {
       const response = await fetch(
-        `${HTTP_BASE}/api/bot/status?roomId=${encodeURIComponent(roomId)}&clientId=${encodeURIComponent(getClientId())}`,
+        `${httpBase()}/api/bot/status?roomId=${encodeURIComponent(roomId)}&clientId=${encodeURIComponent(getClientId())}`,
         { cache: "no-store" }
       );
       const json = await response.json().catch(() => null);
@@ -326,7 +328,7 @@
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 90_000);
     try {
-      const response = await fetch(`${HTTP_BASE}/api/bot/join`, {
+      const response = await fetch(`${httpBase()}/api/bot/join`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ roomId, modo: "guardiao", clientId: getClientId() }),
@@ -386,7 +388,7 @@
     if (els.disconnectBtn) els.disconnectBtn.disabled = true;
     setStatus("loading", "Desconectando...");
     try {
-      const response = await fetch(`${HTTP_BASE}/api/bot/leave`, {
+      const response = await fetch(`${httpBase()}/api/bot/leave`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ roomId, clientId: getClientId() }),
