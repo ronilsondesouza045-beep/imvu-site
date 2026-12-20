@@ -1322,6 +1322,14 @@
           help.setAttribute('aria-hidden', 'true');
         };
 
+        // Reconhece o aparelho na hora (Android / iPhone / desktop).
+        const device = isAndroid() ? 'android' : isIOS() ? 'ios' : 'desktop';
+        try {
+          document.documentElement.dataset.device = device;
+        } catch {
+          /* ignora */
+        }
+
         if (isStandalone() && !isAndroid()) {
           hideInstall();
           return;
@@ -1334,6 +1342,8 @@
           installBtn.setAttribute('aria-label', 'Baixar e instalar o APK do IMVU Radar');
           showInstall();
         } else if (isIOS()) {
+          const fullLabel = installBtn.querySelector('.pwa-install-label-full');
+          if (fullLabel) fullLabel.textContent = 'Instalar no iPhone';
           installBtn.title = 'Instalar no iPhone';
           installBtn.setAttribute('aria-label', 'Instalar o IMVU Radar no iPhone');
           showInstall();
@@ -1383,6 +1393,45 @@
         help?.addEventListener('click', (event) => {
           if (event.target === help) closeHelp();
         });
+
+        // Aviso automatico no topo, de acordo com o aparelho reconhecido:
+        // Android -> baixar o APK oficial; iPhone -> como instalar na tela inicial.
+        const buildBanner = () => {
+          if (isStandalone()) return;
+          if (!isAndroid() && !isIOS()) return;
+          try {
+            if (sessionStorage.getItem('radar:install-banner-off') === '1') return;
+          } catch {
+            /* ignora */
+          }
+          const main = document.querySelector('main');
+          if (!main || document.getElementById('installBanner')) return;
+          const android = isAndroid();
+          const wrap = document.createElement('div');
+          wrap.id = 'installBanner';
+          wrap.className = 'install-banner';
+          wrap.setAttribute('role', 'note');
+          wrap.innerHTML =
+            '<div class="install-banner-icon" aria-hidden="true">📲</div>' +
+            '<div class="install-banner-copy">' +
+              (android
+                ? '<strong>Baixe o aplicativo oficial (APK)</strong><span>Instale direto no celular. O Android avisa que o app é de fora da Play Store — é normal, só permitir e instalar.</span>'
+                : '<strong>Instale no iPhone</strong><span>Adicione o Radar à tela inicial pelo Safari — fica com ícone próprio e abre em tela cheia.</span>') +
+            '</div>' +
+            `<button class="install-banner-btn" type="button">${android ? 'Baixar APK' : 'Como instalar'}</button>` +
+            '<button class="install-banner-close" type="button" aria-label="Fechar aviso">×</button>';
+          wrap.querySelector('.install-banner-btn')?.addEventListener('click', openHelp);
+          wrap.querySelector('.install-banner-close')?.addEventListener('click', () => {
+            wrap.classList.add('hidden');
+            try {
+              sessionStorage.setItem('radar:install-banner-off', '1');
+            } catch {
+              /* ignora */
+            }
+          });
+          main.insertBefore(wrap, main.firstChild);
+        };
+        buildBanner();
       })();
     </script>
   </body>
