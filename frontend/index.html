@@ -1032,7 +1032,11 @@
         <p id="pwaHelpText" class="pwa-help-lead"></p>
         <ol id="pwaHelpSteps" class="pwa-help-steps"></ol>
         <p id="pwaHelpNote" class="pwa-help-note hidden"></p>
+        <p id="pwaDownloadStatus" class="pwa-download-status hidden" role="status" aria-live="polite"></p>
         <div class="pwa-help-actions">
+          <button id="pwaDownloadApk" class="btn-primary w-full hidden" type="button">
+            ⬇ Baixar APK e instalar
+          </button>
           <button id="pwaOpenSafari" class="btn-ghost w-full hidden" type="button">
             Abrir no Safari
           </button>
@@ -1068,13 +1072,22 @@
         const helpText = document.getElementById('pwaHelpText');
         const helpSteps = document.getElementById('pwaHelpSteps');
         const helpNote = document.getElementById('pwaHelpNote');
+        const downloadStatus = document.getElementById('pwaDownloadStatus');
+        const downloadApkBtn = document.getElementById('pwaDownloadApk');
         const openSafariBtn = document.getElementById('pwaOpenSafari');
         const copyLinkBtn = document.getElementById('pwaCopyLink');
+        const helpOkBtn = document.getElementById('pwaHelpOk');
         if (!installBtn) return;
+
+        // APK oficial: link fixo da release mais nova do nosso repositorio.
+        const APK_URL =
+          'https://github.com/ronilsondesouza045-beep/imvu-radar/releases/latest/download/IMVURadar.apk';
+        const APK_LABEL = '⬇ Baixar APK e instalar';
 
         const ua = navigator.userAgent || '';
         const INSTALLED_KEY = 'radar:pwa-installed';
         let deferredPrompt = null;
+        let copyTarget = () => location.href;
 
         const wasInstalled = () => {
           try {
@@ -1130,7 +1143,16 @@
         const menuIcon =
           '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="5" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="19" r="1.6" fill="currentColor"/></svg>';
 
-        const setContent = ({ title, text, steps = [], note = '', showSafari = false, showCopy = false }) => {
+        const setContent = ({
+          title,
+          text,
+          steps = [],
+          note = '',
+          showSafari = false,
+          showCopy = false,
+          downloadApk = false,
+          okLabel = 'Entendi',
+        }) => {
           if (helpTitle) helpTitle.textContent = title;
           if (helpText) helpText.textContent = text;
           if (helpSteps) {
@@ -1143,8 +1165,21 @@
             helpNote.textContent = note;
             helpNote.classList.toggle('hidden', !note);
           }
+          if (downloadStatus) {
+            downloadStatus.textContent = '';
+            downloadStatus.classList.add('hidden');
+          }
+          downloadApkBtn?.classList.toggle('hidden', !downloadApk);
+          if (downloadApkBtn) downloadApkBtn.textContent = APK_LABEL;
           openSafariBtn?.classList.toggle('hidden', !showSafari);
           copyLinkBtn?.classList.toggle('hidden', !showCopy);
+          if (copyLinkBtn) copyLinkBtn.textContent = downloadApk ? 'Copiar link do APK' : 'Copiar link do site';
+          copyTarget = downloadApk ? () => APK_URL : () => location.href;
+          if (helpOkBtn) {
+            helpOkBtn.textContent = okLabel;
+            helpOkBtn.classList.toggle('btn-primary', !downloadApk);
+            helpOkBtn.classList.toggle('btn-ghost', downloadApk);
+          }
         };
 
         const openInSafari = () => {
@@ -1156,13 +1191,12 @@
           }
         };
 
-        const copyLink = async () => {
-          const url = location.href;
+        const copyText = async (text) => {
           try {
-            await navigator.clipboard.writeText(url);
+            await navigator.clipboard.writeText(text);
           } catch {
             const temp = document.createElement('textarea');
-            temp.value = url;
+            temp.value = text;
             temp.setAttribute('readonly', '');
             temp.style.position = 'fixed';
             temp.style.opacity = '0';
@@ -1171,12 +1205,39 @@
             document.execCommand('copy');
             temp.remove();
           }
+        };
+
+        const copyLink = async () => {
+          const url = copyTarget();
+          const restore = copyLinkBtn ? copyLinkBtn.textContent : '';
+          await copyText(url);
           if (copyLinkBtn) {
             copyLinkBtn.textContent = 'Link copiado!';
             setTimeout(() => {
-              copyLinkBtn.textContent = 'Copiar link do site';
+              copyLinkBtn.textContent = restore || 'Copiar link do site';
             }, 2200);
           }
+        };
+
+        // Dispara o download do APK oficial (o GitHub entrega com Content-Disposition: attachment).
+        const downloadApkNow = () => {
+          try {
+            const link = document.createElement('a');
+            link.href = APK_URL;
+            link.rel = 'noopener';
+            link.setAttribute('download', 'IMVURadar.apk');
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+          } catch {
+            window.location.href = APK_URL;
+          }
+          if (downloadStatus) {
+            downloadStatus.textContent =
+              'Download iniciado! Abra o IMVURadar.apk na barra de notificações ou em Downloads para instalar.';
+            downloadStatus.classList.remove('hidden');
+          }
+          if (downloadApkBtn) downloadApkBtn.textContent = 'Baixar APK novamente';
         };
 
         const openHelp = () => {
@@ -1186,7 +1247,7 @@
             if (isSafariIOS()) {
               setContent({
                 title: 'Instalar no iPhone',
-                text: 'O Radar não está na App Store — ele vira um app na tela inicial. É rápido:',
+                text: 'O iPhone não instala APK — o Radar vira um app na tela inicial, com ícone próprio. É rápido:',
                 steps: [
                   `${shareIcon} Toque em <strong>Compartilhar</strong> na barra do Safari.`,
                   `${plusSquareIcon} Toque em <strong>Adicionar à Tela de Início</strong>.`,
@@ -1197,7 +1258,7 @@
             } else {
               setContent({
                 title: 'Instalar no iPhone',
-                text: 'A Apple só permite instalar pelo Safari. Abra este site no Safari e repita o processo:',
+                text: 'A Apple só permite adicionar à tela inicial pelo Safari. Abra este site no Safari e repita o processo:',
                 steps: [
                   'Toque no menu do app (⋯) e escolha <strong>Abrir no Safari</strong>.',
                   `${shareIcon} No Safari, toque em <strong>Compartilhar</strong>.`,
@@ -1215,21 +1276,29 @@
               steps: [
                 'Toque no menu (⋯) do app.',
                 'Escolha <strong>Abrir no navegador</strong> / <strong>Abrir no Chrome</strong>.',
-                'No navegador, toque em <strong>Instalar aplicativo</strong>.',
+                isAndroid()
+                  ? 'No navegador, toque em <strong>Instalar aplicativo</strong> para baixar o APK.'
+                  : 'No navegador, toque em <strong>Instalar aplicativo</strong>.',
               ],
               note: 'Se precisar, copie o link abaixo e cole no navegador.',
               showCopy: true,
             });
           } else if (isAndroid()) {
             setContent({
-              title: 'Instalar no Android',
-              text: 'Instale o Radar como app — sem passar pela Play Store:',
+              title: 'Instalar no Android (APK)',
+              text:
+                'O IMVU Radar não está na Play Store: o app é baixado direto do GitHub oficial. ' +
+                'O Android vai avisar que o aplicativo é de fora da Play Store — é normal, é só baixar assim mesmo e permitir a instalação.',
               steps: [
-                `${menuIcon} Toque no menu do Chrome.`,
-                'Toque em <strong>Instalar aplicativo</strong> (ou “Adicionar à tela inicial”).',
-                'Confirme em <strong>Instalar</strong>.',
+                'Toque em <strong>Baixar APK e instalar</strong> abaixo (arquivo oficial, cerca de 3 MB).',
+                'Abra o arquivo baixado, <strong>IMVURadar.apk</strong>, pela barra de notificações ou por <strong>Downloads</strong>.',
+                'Se aparecer <strong>“Por segurança, seu telefone não pode instalar apps desconhecidos desta fonte”</strong>, toque em <strong>Configurações</strong>, ative <strong>Permitir desta fonte</strong> / <strong>Instalar apps desconhecidos</strong> e volte.',
+                'Toque em <strong>Instalar</strong>. Se a Play Protect perguntar, escolha <strong>Instalar mesmo assim</strong>.',
               ],
-              note: 'O ícone do Radar aparece na tela inicial e abre em tela cheia.',
+              note: 'É o APK oficial do IMVU Radar: assinatura conferida e atualização automática dentro do app.',
+              downloadApk: true,
+              showCopy: true,
+              okLabel: 'Fechar',
             });
           } else {
             setContent({
@@ -1253,13 +1322,23 @@
           help.setAttribute('aria-hidden', 'true');
         };
 
-        if (isStandalone()) {
+        if (isStandalone() && !isAndroid()) {
           hideInstall();
           return;
         }
 
-        // Já instalou neste navegador? Esconde até o navegador confirmar que dá pra instalar de novo.
-        if (wasInstalled() && !isIOS()) {
+        if (isAndroid()) {
+          // Android: botao sempre visivel -> baixa e instala o APK oficial
+          // (mesmo que o site ja tenha sido adicionado a tela inicial antes).
+          installBtn.title = 'Baixar e instalar o APK';
+          installBtn.setAttribute('aria-label', 'Baixar e instalar o APK do IMVU Radar');
+          showInstall();
+        } else if (isIOS()) {
+          installBtn.title = 'Instalar no iPhone';
+          installBtn.setAttribute('aria-label', 'Instalar o IMVU Radar no iPhone');
+          showInstall();
+        } else if (wasInstalled()) {
+          // PWA ja instalado neste navegador: esconde ate o navegador confirmar que da pra instalar de novo.
           hideInstall();
         } else {
           showInstall();
@@ -1269,10 +1348,15 @@
           event.preventDefault();
           clearInstalled();
           deferredPrompt = event;
-          showInstall();
+          if (!isAndroid()) showInstall();
         });
 
         installBtn.addEventListener('click', async () => {
+          // Android/iOS: abre a mensagem de instalacao certa para cada aparelho.
+          if (isAndroid() || isIOS()) {
+            openHelp();
+            return;
+          }
           if (!deferredPrompt) {
             openHelp();
             return;
@@ -1287,12 +1371,13 @@
         window.addEventListener('appinstalled', () => {
           deferredPrompt = null;
           markInstalled();
-          hideInstall();
+          if (!isAndroid()) hideInstall();
           closeHelp();
         });
 
+        downloadApkBtn?.addEventListener('click', downloadApkNow);
         document.getElementById('pwaHelpClose')?.addEventListener('click', closeHelp);
-        document.getElementById('pwaHelpOk')?.addEventListener('click', closeHelp);
+        helpOkBtn?.addEventListener('click', closeHelp);
         openSafariBtn?.addEventListener('click', openInSafari);
         copyLinkBtn?.addEventListener('click', copyLink);
         help?.addEventListener('click', (event) => {
