@@ -6,4 +6,4 @@
 //
 // Exemplo:
 // window.RADAR_BACKEND = "https://seu-backend.exemplo.com";
-window.RADAR_BACKEND = "https://flashers-consolidation-tables-courage.trycloudflare.com";
+window.RADAR_BACKEND = "https://ave-organizational-affair-movies.trycloudflare.com";
