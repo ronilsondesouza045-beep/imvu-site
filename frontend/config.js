@@ -6,4 +6,4 @@
 //
 // Exemplo:
 // window.RADAR_BACKEND = "https://seu-backend.exemplo.com";
-window.RADAR_BACKEND = "https://spies-margin-proxy-attacked.trycloudflare.com";
+window.RADAR_BACKEND = "https://differ-accordance-marking-buddy.trycloudflare.com";
